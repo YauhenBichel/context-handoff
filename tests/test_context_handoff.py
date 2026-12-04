@@ -36,6 +36,10 @@ def reply(msg_id, model="claude-opus-5-5", inp=10, w5=0, w1=0, read=0, out=100, 
     }
 
 
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -169,6 +173,106 @@ class Meter(Base):
         self.assertIsNone(meter_hook.run({"transcript_path": "/nonexistent"}, self.cfg))
 
 
+class ColdReturn(Base):
+    """A pause longer than the cache lifetime, on a context worth a note."""
+
+    def session(self, read=200_000, idle_min=90, *after):
+        r = reply("a", read=read, inp=0)
+        r["timestamp"] = iso(time.time() - idle_min * 60)
+        return self.transcript(r, *after)
+
+    def save_note(self, session="s1", age_min=100):
+        store = notes.NoteStore.from_config(self.cfg)
+        p = store.new_path(str(self.dir / "proj"), session=session)
+        p.write_text("# note\n")
+        t = time.time() - age_min * 60
+        os.utime(p, (t, t))
+        return p
+
+    def test_blocks_and_points_to_the_ready_note(self):
+        self.save_note()
+        out = meter_hook.run(self.event(self.session()), self.cfg)
+        self.assertEqual(out["decision"], "block")
+        for part in ("90 min ago", "200K tokens", "$1.60", "note from 100 min ago", "/clear, then go"):
+            self.assertIn(part, out["reason"])
+
+    def test_without_a_note_it_does_not_promise_one(self):
+        out = meter_hook.run(self.event(self.session()), self.cfg)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("no unused handoff note", out["reason"])
+        self.assertNotIn("then go", out["reason"])
+
+    def test_another_sessions_note_is_not_offered(self):
+        self.save_note(session="s2")
+        self.assertIn("no unused handoff note", meter_hook.run(self.event(self.session()), self.cfg)["reason"])
+
+    def test_warm_or_small_sessions_are_not_blocked(self):
+        for path in (self.session(idle_min=50), self.session(read=90_000)):
+            self.assertNotIn("decision", meter_hook.run(self.event(path), self.cfg) or {})
+
+    def test_override_and_handoff_pass(self):
+        for prompt in ("go on #override", "handoff"):
+            self.assertNotIn("decision", meter_hook.run(self.event(self.session(), prompt), self.cfg))
+
+    def test_background_task_reports_are_never_blocked(self):
+        prompt = "<task-notification>\n<task-id>x</task-id>"
+        for path in (self.session(), self.session(read=450_000, idle_min=1)):
+            self.assertNotIn("decision", meter_hook.run(self.event(path, prompt), self.cfg) or {})
+
+    def test_either_setting_at_zero_turns_it_off(self):
+        for key in ("cold_k", "cold_min"):
+            cfg = config.Config(handoff_dir=self.cfg.handoff_dir, state_dir=self.cfg.state_dir, **{key: 0})
+            self.assertNotIn("decision", meter_hook.run(self.event(self.session()), cfg) or {}, key)
+
+    def test_reply_without_a_time_is_not_cold(self):
+        self.assertNotIn("decision", meter_hook.run(self.event(self.transcript(reply("a", read=200_000))), self.cfg))
+
+    def test_size_after_a_compaction_counts_until_the_next_reply(self):
+        boundary = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"postTokens": 18_000}}
+        self.assertIsNone(meter_hook.run(self.event(self.session(450_000, 90, boundary)), self.cfg))
+        path = self.session(450_000, 90, boundary, reply("b", read=60_000, inp=0))
+        self.assertEqual(claude.read(path).context, 60_000)
+
+
+class NoteRefresh(Base):
+    def ask(self, read):
+        out = meter_hook.run(self.event(self.transcript(reply("a", read=read, inp=0))), self.cfg)
+        ctx = (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+        found = [line for line in ctx.splitlines() if line.startswith(meter_hook.PATH_LINE)]
+        return Path(found[0][len(meter_hook.PATH_LINE):]) if found else None
+
+    def test_asked_before_the_warn_limit_then_quiet_then_again_after_growth(self):
+        self.assertIsNone(self.ask(90_000))
+        self.assertIsNotNone(self.ask(105_000))
+        self.assertIsNone(meter_hook.run(self.event(self.transcript(reply("a", read=120_000))), self.cfg))
+        self.assertIsNotNone(self.ask(156_000))
+        self.assertIsNone(self.ask(200_000))
+        self.assertIsNotNone(self.ask(206_000))
+
+    def test_update_goes_to_the_same_file(self):
+        first = self.ask(105_000)
+        first.write_text("# note\n")
+        self.assertEqual(self.ask(160_000), first)
+
+    def test_a_note_already_resumed_is_not_reused(self):
+        first = self.ask(105_000)
+        first.write_text("# note\n")
+        notes.NoteStore.from_config(self.cfg).mark_used(first)
+        store = notes.NoteStore.from_config(self.cfg)
+        self.assertIsNone(store.ready(str(self.dir / "proj"), "s1"))
+
+    def test_growth_is_measured_from_the_smaller_size_after_a_compaction(self):
+        st = state.State(self.cfg.state)
+        self.assertTrue(st.note_due("s", 200_000, 50_000))
+        self.assertFalse(st.note_due("s", 110_000, 50_000))
+        self.assertTrue(st.note_due("s", 161_000, 50_000))
+
+    def test_refresh_zero_asks_once(self):
+        self.cfg.refresh_k = 0
+        self.assertIsNotNone(self.ask(105_000))
+        self.assertIsNone(self.ask(300_000))
+
+
 class Resume(Base):
     def note(self, name, age_s=0, text="# note\n"):
         p = self.cfg.notes / name
@@ -184,7 +288,7 @@ class Resume(Base):
         self.assertIsNone(resume.run(self.ev(), self.cfg))
 
     def test_stale_and_other_projects_ignored(self):
-        self.note("proj-20200101-0000.md", age_s=10 * 3600)
+        self.note("proj-20200101-0000.md", age_s=100 * 3600)
         self.note("proj-extra-20990101-0000.md")
         self.note("projx-20990101-0000.md")
         self.assertIsNone(resume.run(self.ev(), self.cfg))
@@ -347,9 +451,9 @@ class Parts(Base):
 
     def test_state_first_time_once_per_session(self):
         st = state.State(self.cfg.state)
-        self.assertTrue(st.first_time("s1"))
-        self.assertFalse(st.first_time("s1"))
-        self.assertTrue(st.first_time("s2"))
+        self.assertTrue(st.note_due("s1", 0, 0))
+        self.assertFalse(st.note_due("s1", 0, 0))
+        self.assertTrue(st.note_due("s2", 0, 0))
 
     def test_note_store_marks_used(self):
         store = notes.NoteStore(self.cfg.notes)
@@ -423,7 +527,7 @@ class StressFindings(Base):
         self.save(name="proj-20261126-0900.md", text="# old\n")
         st = state.State(self.cfg.state)
         now = dt.datetime.now(dt.timezone.utc)
-        st.log({"ts": (now - dt.timedelta(days=2)).isoformat(timespec="seconds"), "cwd": "/long/ago/proj"})
+        st.log({"ts": (now - dt.timedelta(days=5)).isoformat(timespec="seconds"), "cwd": "/long/ago/proj"})
         st.log({"ts": now.isoformat(timespec="seconds"), "cwd": self.cwd})
         self.assertIn("# old", self.context(resume.run({"cwd": self.cwd, "source": "compact"}, self.cfg)))
         st.log({"ts": now.isoformat(timespec="seconds"), "cwd": "/elsewhere/proj"})
@@ -575,14 +679,14 @@ class StressFindings(Base):
     def test_ch9_odd_session_ids_are_asked_once(self):
         st = state.State(self.cfg.state)
         for sid in ("a/b", "../../up", "nul\x00inside", "s" * 5000):
-            self.assertTrue(st.first_time(sid), sid[:20])
-            self.assertFalse(st.first_time(sid), sid[:20])
+            self.assertTrue(st.note_due(sid, 0, 0), sid[:20])
+            self.assertFalse(st.note_due(sid, 0, 0), sid[:20])
         self.assertEqual(len(list(self.cfg.state.iterdir())), 4)
 
     def test_ch9_marker_written_before_the_change_still_counts(self):
         self.cfg.state.mkdir()
         (self.cfg.state / "asked-s1").touch()
-        self.assertFalse(state.State(self.cfg.state).first_time("s1"))
+        self.assertFalse(state.State(self.cfg.state).note_due("s1", 0, 0))
 
     def test_ch9_meter_log_rotates_at_the_size_limit(self):
         st = state.State(self.cfg.state, log_max_kb=1)

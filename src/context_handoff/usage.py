@@ -11,6 +11,10 @@ from dataclasses import dataclass, field
 from .prices import Price, lookup
 
 
+def cold_cost(context: int, price: Price) -> float:
+    return context * price.write_1h / 1e6
+
+
 @dataclass
 class Turn:
     """Usage of one model reply."""
@@ -39,16 +43,24 @@ class Turn:
 
     def cold_cost(self, price: Price) -> float:
         """What re-sending this context costs once the cache has expired (written again, 1-hour TTL)."""
-        return self.context * price.write_1h / 1e6
+        return cold_cost(self.context, price)
 
 
 @dataclass
 class Session:
     turns: list[Turn] = field(default_factory=list)
+    compacted_to: int | None = None  # context left by a compaction that no reply has followed yet
 
     @property
     def last(self) -> Turn | None:
         return self.turns[-1] if self.turns else None
+
+    @property
+    def context(self) -> int:
+        """Tokens the next turn re-sends."""
+        if self.compacted_to is not None:
+            return self.compacted_to
+        return self.last.context if self.last else 0
 
     def cost(self, table=None) -> float:
         return sum(t.cost(lookup(t.model, table)) for t in self.turns)

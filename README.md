@@ -56,10 +56,15 @@ usage reports alone, a tool such as ccusage does that; context-handoff adds the 
    - what the last turn cost,
    - what the whole session cost,
    - what one cold turn would cost now.
-2. **Auto handoff**. Over a warn limit, it asks Claude (once per session) to
-   write a handoff note when the current task is done.
+2. **Auto handoff**. From 100K context (`cold_k`), or over a warn limit, it
+   asks Claude to write a handoff note when the current task is done, and to
+   update that note each time the context has grown by another 50K.
 3. **Block**. Over a block limit, it holds the prompt until you type `handoff`
-   or add `#override`.
+   or add `#override`. It also holds the first prompt after a pause of an hour
+   or more on a context over 100K: the cache has expired, so that prompt would
+   pay to write the whole context again. The note from step 2 is already
+   there, so you type `/clear`, then `go`. Reports from background tasks are
+   never held.
 4. **Resume** (`SessionStart` hook, after `/clear`). It loads the newest
    unused note for the working directory into the new session, so you type
    `go` instead of pasting a prompt. Each note is loaded once, and the resume
@@ -130,7 +135,10 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 | `block_turn_usd` | 3.00 | cost of the last turn that blocks prompts |
 | `warn_session_usd` | 20 | session total that triggers a handoff |
 | `auto_handoff` | true | Claude writes the note itself; false = only a warning |
-| `max_age_min` | 180 | notes older than this are not resumed |
+| `cold_k` | 100 | context size from which a note is kept ready, and a return after a long pause is blocked |
+| `cold_min` | 60 | minutes without a reply that count as a long pause (the cache lives at most an hour) |
+| `refresh_k` | 50 | ask for an updated note each time the context grew this much; 0 = ask once |
+| `max_age_min` | 4320 | notes older than this are not resumed |
 | `prune_days` | 30 | **notes older than this are deleted**; 0 keeps them all (see [Notes](#notes)) |
 | `handoff_dir` | `~/.claude/handoffs` | where notes go (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
 | `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`) and per-session markers |

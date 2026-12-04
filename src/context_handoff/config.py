@@ -39,8 +39,11 @@ class Config:
     warn_turn_usd: float = 0.50  # cost of the last turn that triggers a handoff
     block_turn_usd: float = 3.00  # cost of the last turn that blocks prompts
     warn_session_usd: float = 20.0  # whole-session cost that triggers a handoff
+    cold_k: int = 100  # context size worth a note before a pause, and a block after one
+    cold_min: int = 60  # minutes without a reply after which the prompt cache has expired
+    refresh_k: int = 50  # ask for an updated note each time the context grew this much
     auto_handoff: bool = True  # ask Claude to write the note itself
-    max_age_min: int = 180  # notes older than this are not resumed
+    max_age_min: int = 4320  # notes older than this are not resumed
     prune_days: int = 30  # notes older than this are deleted; 0 keeps them all
     log_max_kb: int = 1024  # meter.jsonl is rotated past this size; 0 never rotates
     handoff_dir: str = ""

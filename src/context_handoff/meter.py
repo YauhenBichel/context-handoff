@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from .config import Config
 from .prices import lookup
-from .usage import Session
+from .usage import Session, cold_cost
 
 # A prompt that asks for the handoff, or overrides the meter, is never blocked.
 HANDOFF = r"^\s*/?([a-z0-9-]+:)?handoff\b"
@@ -38,6 +38,7 @@ class Reading:
     session_usd: float
     cold_turn_usd: float
     turns: int
+    last_at: float | None = None  # time of the last reply (epoch seconds), when known
 
     def summary(self) -> str:
         return (
@@ -54,11 +55,12 @@ def measure(session: Session, prices: dict | None = None) -> Reading | None:
     price = lookup(last.model, prices)
     return Reading(
         model=price.model,
-        context=last.context,
+        context=session.context,
         last_turn_usd=last.cost(price),
         session_usd=session.cost(prices),
-        cold_turn_usd=last.cold_cost(price),
+        cold_turn_usd=cold_cost(session.context, price),
         turns=len(session.turns),
+        last_at=last.at,
     )
 
 
@@ -80,6 +82,19 @@ def reasons(r: Reading, cfg: Config) -> tuple[list[str], list[str]]:
     if _over(r.session_usd, cfg.warn_session_usd):
         warn.append(f"session ${r.session_usd:.2f} >= ${cfg.warn_session_usd:.2f}")
     return block, warn
+
+
+def worth_a_note(r: Reading, cfg: Config) -> bool:
+    """True when coming back to this session after a pause would be blocked (see `cold_for`)."""
+    return cfg.cold_min > 0 and _over(r.context, cfg.cold_k * 1000)
+
+
+def cold_for(r: Reading, cfg: Config, now: float) -> float | None:
+    """Minutes since the last reply when the cache has expired on a big context, else None."""
+    if not worth_a_note(r, cfg) or r.last_at is None:
+        return None
+    idle = (now - r.last_at) / 60
+    return idle if idle >= cfg.cold_min else None
 
 
 def bypassed(prompt: str) -> bool:

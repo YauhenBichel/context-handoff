@@ -35,6 +35,18 @@ def _epoch(stamp) -> float | None:
         return None
 
 
+def _compacted_to(line: str) -> int | None:
+    """Context size after the compaction this line records, or None when it records none."""
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(rec, dict) or rec.get("subtype") != "compact_boundary" or rec.get("isSidechain"):
+        return None
+    after = (rec.get("compactMetadata") or {}).get("postTokens")
+    return after if isinstance(after, int) else None
+
+
 def read(path: str | Path) -> Session:
     """Main-thread Claude replies, one per message id, in order.
 
@@ -42,12 +54,17 @@ def read(path: str | Path) -> Session:
     so only the last line seen for each message id counts.
     """
     replies: dict[str, Turn] = {}
+    compacted_to: int | None = None
     try:
         f = open(path, encoding="utf-8", errors="replace")
     except OSError:
         return Session()
     with f:
         for line in f:
+            if '"compact_boundary"' in line:
+                after = _compacted_to(line)
+                compacted_to = compacted_to if after is None else after
+                continue
             if '"usage"' not in line or '"assistant"' not in line:
                 continue
             try:
@@ -66,7 +83,8 @@ def read(path: str | Path) -> Session:
             turn = _turn(usage, model)
             turn.at = _epoch(rec.get("timestamp"))
             replies[key] = turn
-    return Session(list(replies.values()))
+            compacted_to = None
+    return Session(list(replies.values()), compacted_to)
 
 
 def relay(line: str) -> str:

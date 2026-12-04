@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Coming back after a long pause is blocked** when the last reply is `cold_min` (60) minutes old or
+  more and the context is over `cold_k` (100K). The prompt cache has expired by then, and the prompt
+  would write the whole context again. The message gives the cost and, if this session has saved a
+  note, says to `/clear` and `go`. `#override` goes on anyway; 0 in either setting turns it off.
+- **The note is ready before the pause**: it is asked for from `cold_k` on (before: from `warn_k`), and
+  an update is asked for each time the context grew by `refresh_k` (50K). An update goes to the same
+  file, so an older copy is never left to be loaded later.
+- `max_age_min` is now 4320 (3 days; before: 180), so a note written in the evening is still loaded in
+  the morning.
+- Reports from background tasks, which also run the prompt hook, are never blocked.
+- After a compaction the meter uses the size the compaction left, not that of the reply before it.
+
 Fixes from a stress test of 0.1.6.
 
 - **Notes older than 30 days are now deleted** (new setting `prune_days`, default 30; 0 keeps them

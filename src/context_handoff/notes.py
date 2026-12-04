@@ -113,6 +113,13 @@ class NoteStore:
         sid = _digest(session, 6) if session else secrets.token_hex(3)
         return self.directory / f"{project(cwd)}-{cwd_key(cwd)}-{now:%Y%m%d-%H%M%S}-{sid}.md"
 
+    def ready(self, cwd: str, session: str) -> Path | None:
+        """The note a fresh start in `cwd` would load, if this session wrote it."""
+        note = self.newest_unused(cwd)
+        if note is None or not session or self.is_legacy(note):
+            return None
+        return note if note.name.endswith(f"-{_digest(session, 6)}.md") else None
+
     @staticmethod
     def is_legacy(note: Path) -> bool:
         """True for a note in the old name format, which does not say which directory it is for."""

@@ -1,4 +1,5 @@
-"""The meter's own small state: a log of readings and a once-per-session marker.
+"""The meter's own small state: a log of readings and a marker per session
+saying when a note was last asked for.
 
 Writing state is best effort: a full disk or a read-only home must never stop a
 hook, so every OSError is swallowed here.
@@ -64,24 +65,42 @@ class State:
                         seen.add(cwd)
         return seen
 
-    def first_time(self, session: str) -> bool:
-        """True the first time this is asked for `session`, False after that.
+    def note_due(self, session: str, context: int, refresh: int) -> bool:
+        """True the first time for `session`, then each time its context grew by `refresh` tokens.
 
-        The marker's name is a hash of the session id, so an id with `/`, NUL
-        or of any length still gives a file name that can be created.
+        The marker holds the context size at the last request. Its name is a hash
+        of the session id, so an id with `/`, NUL or of any length still gives a
+        file name that can be created. With `refresh` 0 it is True only once.
         """
         digest = hashlib.sha256(session.encode("utf-8", "surrogatepass")).hexdigest()[:16]
         marker = self.directory / f"asked-{digest}"
-        # Up to 0.1.6 the marker was named after the session id itself.
+        # Up to 0.1.6 the marker was named after the session id itself, and empty.
         old = self.directory / f"asked-{session}" if re.fullmatch(r"[\w-]{1,128}", session) else None
         try:
-            if marker.exists() or (old is not None and old.exists()):
-                return False
+            asked_before = marker.exists() or (old is not None and old.exists())
         except OSError:
-            pass
+            asked_before = False
+        if asked_before:
+            asked_at = self._asked_at(marker)
+            if asked_at is not None and context >= asked_at:
+                if refresh <= 0 or context < asked_at + refresh:
+                    return False
+                due = True
+            else:
+                due = False  # an old marker, or the context shrank: measure growth from here
+        else:
+            due = True
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
-            marker.touch()
+            marker.write_text(str(context))
         except OSError:
-            pass
-        return True
+            # Without a marker to move on, a refresh would be asked for on every prompt.
+            return due and not asked_before
+        return due
+
+    @staticmethod
+    def _asked_at(marker: Path) -> int | None:
+        try:
+            return int(marker.read_text())
+        except (OSError, ValueError):
+            return None

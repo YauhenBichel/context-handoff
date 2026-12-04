@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7 — 2026-12-04
 
 - **Coming back after a long pause is blocked** when the last reply is `cold_min` (60) minutes old or
   more and the context is over `cold_k` (100K). The prompt cache has expired by then, and the prompt

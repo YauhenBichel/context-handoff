@@ -87,19 +87,6 @@ def read(path: str | Path) -> Session:
     return Session(list(replies.values()), compacted_to)
 
 
-def relay(line: str) -> str:
-    """Context asking Claude to repeat `line` to the owner.
-
-    A hook's `systemMessage` is shown in the terminal, but the VS Code extension
-    does not show it. So each notice is also given to Claude, which repeats it at
-    the start of its reply.
-    """
-    return (
-        "Some Claude Code clients (the VS Code extension) do not show hook messages. Start your next "
-        f"reply with this line, as is, on its own line:\n{line}"
-    )
-
-
 class ClaudeCode:
     name = "claude"
     agent = "Claude"
@@ -114,13 +101,17 @@ class ClaudeCode:
             yield f.parent.name, f
 
     def notice(self, event: str, line: str, context: str = "", **extra) -> dict:
-        if not line:
-            return {"hookSpecificOutput": {"hookEventName": event, **extra, "additionalContext": context}}
-        ctx = relay(line) + ("\n\n" + context if context else "")
-        return {
-            "systemMessage": line,
-            "hookSpecificOutput": {"hookEventName": event, **extra, "additionalContext": ctx},
-        }
+        """`line` goes to the owner only (`systemMessage`); the model sees `context` and nothing else.
+
+        Up to 0.1.7 the line was also given to Claude to repeat at the start of
+        its reply, because the VS Code extension does not show `systemMessage`.
+        That made every reply open with a banner; the statusline is the quiet
+        place for the meter now.
+        """
+        out: dict = {"systemMessage": line} if line else {}
+        if context or extra:
+            out["hookSpecificOutput"] = {"hookEventName": event, **extra, "additionalContext": context}
+        return out
 
     def block(self, reason: str) -> dict:
         return {"decision": "block", "reason": reason}

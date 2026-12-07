@@ -56,9 +56,10 @@
 
 <h2>What it does</h2>
 <ul>
-  <li><strong>Meter</strong>: before each prompt, the context size, the last turn's cost, the session's cost and what a cold turn would cost.</li>
-  <li><strong>Handoff</strong>: past a warn limit (150K context, $0.50 a turn or $20 a session), Claude writes a short handoff note when the current task is done. Past a block limit (400K or $3 a turn), the prompt is held until you type <code>handoff</code> or add <code>#override</code>.</li>
-  <li><strong>Resume</strong>: after a compaction or <code>/clear</code>, the session note goes back into the context. No <code>go</code> to type.</li>
+  <li><strong>Session note</strong>: before every auto-compaction and <code>/clear</code>, Python writes a note from the transcript: every message you typed since the last compaction, verbatim, open pull requests, branches, running background tasks and edited files. Claude spends no turn on it.</li>
+  <li><strong>Resume</strong>: after a compaction or <code>/clear</code>, about 8,000 characters of the note go back into the context. No <code>go</code> to type.</li>
+  <li><strong>Prompt log</strong>: every prompt you type is kept verbatim, locally, mode 0600.</li>
+  <li><strong>Quiet meter</strong>: context size, last turn's cost, session cost and what a cold turn would cost. One message the first time a limit is crossed (150K and 250K context, $0.50 a turn, $20 a session); blocks are opt-in. <code>context-handoff statusline</code> shows it all the time, and <code>context-handoff doctor</code> shows the auto-compact window really in effect.</li>
 </ul>
 
 <h2>See your own costs first</h2>

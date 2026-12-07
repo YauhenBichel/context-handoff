@@ -266,13 +266,39 @@ set the window, for example `{ "autoCompactWindow": 150000 }` in
 A per-model `autoCompactWindow` under `modelSettings` wins over the top-level
 one, so check both. The plugin never changes your settings.
 
+## `/clear` and new windows
+
+`/clear` is optional now, and it loses nothing either:
+
+- **`SessionEnd`** (reason `clear`, `logout` or `prompt_input_exit`) writes the
+  same session note as a compaction. On `clear` it also leaves a marker for the
+  next session.
+- **`SessionStart` after `/clear`** finds the session it replaced: first by the
+  Claude Code process (the hook's nearest `claude` ancestor is the same before
+  and after `/clear`), then by the `derived-from` record Claude Code writes into
+  the new transcript, then by the same anchor within 120 seconds. It adds that
+  session's note the same way as after a compaction. You do not type `go`: your
+  next prompt, whatever it is, continues with the context there.
+- **A new window** (`startup` or `resume`) gets only a one-line pointer, once,
+  to an unfinished note of the same repository written within `max_age_min`:
+  `Unfinished session for <anchor> from 3 h ago: <note path>; 2 background
+  task(s) were running.` It never loads a full note into an unrelated task.
+
+Background tasks keep running through a compaction. Whether they survive
+`/clear` is not documented, so prefer `/compact` while tasks run; the note lists
+them either way.
+
 ## Limits
 
-- A plugin cannot run `/clear` for you. That one step stays manual; use
-  [auto-compact](#hands-free-auto-compact) to continue without typing.
-- Notes are matched by the full working directory, and only those newer than
-  `max_age_min` are loaded. A session started in another directory (a
-  subfolder, a second checkout) does not get the note.
+- A plugin cannot run `/clear` or `/compact`, and cannot pick the moment of a
+  compaction: only the window (at least 100,000 tokens) and
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` move it. Type `/compact` at a natural break.
+- "Nothing lost" holds on disk (prompt log, note, transcript). In the model's
+  context it holds up to the ~8,000-character re-injection plus the summary;
+  the model can read the full files.
+- Pairing a `/clear` with the session before it relies on undocumented
+  behaviour (the process id, the `derived-from` record), with the anchor and
+  time as the last fallback.
 - The meter reads the transcript, so the first prompt of a session is not
   metered.
 - Costs are estimates from the transcript's usage fields, not your bill.
@@ -316,10 +342,10 @@ prompt.
 
 ### How do I continue a Claude Code session after `/clear`?
 
-Ask Claude for a handoff note before `/clear` (`/context-handoff:handoff`, or
-let the plugin ask automatically). After `/clear`, the `SessionStart` hook
-loads the working directory's newest unused note, so you type `go` and the new session
-continues from it.
+Just type your next prompt. The plugin wrote the old session's note when you
+ran `/clear` and adds it to the new session at once. With no session note (an
+older note in `~/.claude/handoffs/`), the newest unused one for the working
+directory is loaded instead, as before.
 
 ### How big should a Claude Code session get?
 

@@ -2,6 +2,7 @@
 
     context-handoff meter    UserPromptSubmit hook (reads hook JSON on stdin)
     context-handoff resume   SessionStart hook (reads hook JSON on stdin)
+    context-handoff end      SessionEnd hook: writes the session note; after /clear, a marker
     context-handoff precompact   PreCompact hook: writes the session note, prints compaction instructions
     context-handoff postcompact  PostCompact hook: saves the compaction summary
     context-handoff stop     Stop hook: keeps the background-task list for the next note
@@ -25,6 +26,7 @@ import sys
 from . import adapters, config, meter, notes, report, statusline
 from .adapters.base import Adapter
 from .handlers import compact as compact_handler
+from .handlers import end as end_handler
 from .handlers import meter as meter_handler
 from .handlers import resume as resume_handler
 from .handlers import stop as stop_handler
@@ -35,6 +37,7 @@ HOOKS = {
     "precompact": compact_handler.run,
     "postcompact": compact_handler.post,
     "stop": stop_handler.run,
+    "end": end_handler.run,
 }
 
 

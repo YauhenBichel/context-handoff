@@ -3,9 +3,9 @@
 Config file example (all keys optional):
 
     {
-      "warn_k": 150, "block_k": 400,
-      "warn_turn_usd": 0.50, "block_turn_usd": 3.00,
-      "warn_session_usd": 20, "auto_handoff": true, "prune_days": 30,
+      "warn_k": 150, "notify_k": 250,
+      "warn_turn_usd": 0.50, "warn_session_usd": 20,
+      "block_k": 0, "cold_block": false, "prune_days": 30,
       "prices": {"claude-opus-5-5": [4.0, 20.0, 0.20]}
     }
 
@@ -34,15 +34,18 @@ def _home() -> Path:
 
 @dataclass
 class Config:
-    warn_k: int = 150  # context size (thousands of tokens) that triggers a handoff
-    block_k: int = 400  # context size that blocks prompts until a handoff
-    warn_turn_usd: float = 0.50  # cost of the last turn that triggers a handoff
-    block_turn_usd: float = 3.00  # cost of the last turn that blocks prompts
-    warn_session_usd: float = 20.0  # whole-session cost that triggers a handoff
-    cold_k: int = 100  # context size worth a note before a pause, and a block after one
+    # Each limit below shows one message, once per session, when it is crossed. 0 turns it off.
+    warn_k: int = 150  # context size (thousands of tokens)
+    notify_k: int = 250  # a second, higher context size
+    warn_turn_usd: float = 0.50  # cost of the last turn
+    warn_session_usd: float = 20.0  # whole-session cost
+    # Blocks are opt-in: 0 / false (the defaults) never hold a prompt.
+    block_k: int = 0  # context size that blocks prompts until `handoff` or `#override`
+    block_turn_usd: float = 0.0  # cost of the last turn that blocks prompts
+    cold_k: int = 100  # context size from which a long pause is worth a message
     cold_min: int = 60  # minutes without a reply after which the prompt cache has expired
-    refresh_k: int = 50  # ask for an updated note each time the context grew this much
-    auto_handoff: bool = True  # ask Claude to write the note itself
+    cold_block: bool = False  # hold the first prompt after a long pause, instead of a message
+    statusline_command: str = ""  # an existing statusLine command whose line is shown before ours
     max_age_min: int = 4320  # notes older than this are not resumed
     prune_days: int = 30  # notes older than this are deleted; 0 keeps them all
     log_max_kb: int = 1024  # meter.jsonl is rotated past this size; 0 never rotates

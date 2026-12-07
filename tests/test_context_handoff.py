@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from context_handoff import adapters, config, meter, notes, prices, report, state, usage  # noqa: E402
+from context_handoff import adapters, config, meter, notes, prices, report, sessions, state, usage  # noqa: E402
 from context_handoff.adapters import claude  # noqa: E402
 from context_handoff.handlers import meter as meter_hook  # noqa: E402
 from context_handoff.handlers import resume  # noqa: E402
@@ -109,72 +109,89 @@ class Transcript(Base):
 
 
 class Meter(Base):
+    def hook(self, path, prompt="hello", session="s1"):
+        return meter_hook.run(self.event(path, prompt, session), self.cfg)
+
     def test_small_cheap_session_is_silent(self):
-        path = self.transcript(reply("a", read=50_000))
-        self.assertIsNone(meter_hook.run(self.event(path), self.cfg))
+        self.assertIsNone(self.hook(self.transcript(reply("a", read=50_000))))
 
-    def test_big_context_asks_for_handoff_once(self):
+    def test_big_context_tells_the_owner_once_and_the_model_nothing(self):
         path = self.transcript(reply("a", read=160_000))
-        out = meter_hook.run(self.event(path), self.cfg)
-        ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertRegex(ctx, r"Handoff note path: .*proj-[0-9a-f]{8}-\d{8}-\d{6}-[0-9a-f]{6}\.md\n")
-        self.assertIn("Open items and next steps", ctx)  # format taken from commands/handoff.md
-        self.assertTrue(out["systemMessage"].endswith(
-            "Claude will write a handoff note after this task; then /clear and type go."))
-        again = meter_hook.run(self.event(path, "next"), self.cfg)
-        self.assertNotIn("Handoff note path", again["hookSpecificOutput"]["additionalContext"])
-        self.assertIn("160K", again["systemMessage"])
+        out = self.hook(path)
+        self.assertEqual(set(out), {"systemMessage"})
+        self.assertIn("context 160K >= 150K", out["systemMessage"])
+        self.assertIsNone(self.hook(path, "next"))
+        self.assertIsNone(self.hook(path, "and the next"))
 
-    def test_warning_is_relayed_for_clients_without_hook_messages(self):
-        out = meter_hook.run(self.event(self.transcript(reply("a", read=160_000))), self.cfg)
-        ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(claude.relay(out["systemMessage"])))
+    def test_each_limit_speaks_once(self):
+        self.assertIn("160K >= 150K", self.hook(self.transcript(reply("a", read=160_000)))["systemMessage"])
+        self.assertIsNone(self.hook(self.transcript(reply("a", read=200_000))))
+        out = self.hook(self.transcript(reply("a", read=260_000)))["systemMessage"]
+        self.assertIn("260K >= 250K", out)
+        self.assertNotIn(">= 150K", out)
+        self.assertIsNone(self.hook(self.transcript(reply("a", read=300_000))))
 
-    def test_expensive_turn_triggers_even_with_small_context(self):
+    def test_another_session_has_its_own_marks(self):
+        path = self.transcript(reply("a", read=160_000))
+        self.assertIsNotNone(self.hook(path, session="s1"))
+        self.assertIsNotNone(self.hook(path, session="s2"))
+
+    def test_never_asks_the_model_to_repeat_or_shape_its_reply(self):
+        for read in (160_000, 260_000, 500_000):
+            out = self.hook(self.transcript(reply("a", read=read)), session=f"s{read}") or {}
+            self.assertNotIn("hookSpecificOutput", out)
+            self.assertNotIn("Start your next reply", json.dumps(out))
+
+    def test_expensive_turn_speaks_even_with_small_context(self):
         # 100K tokens written to the 1-hour cache on Fable 5.2: 0.1M * $16 = $1.60
-        path = self.transcript(reply("a", model="claude-fable-5-2", w1=100_000))
-        out = meter_hook.run(self.event(path), self.cfg)
-        self.assertIn("last turn $1.6", out["hookSpecificOutput"]["additionalContext"])
+        out = self.hook(self.transcript(reply("a", model="claude-fable-5-2", w1=100_000)))
+        self.assertIn("last turn $1.60 >= $0.50", out["systemMessage"])
 
-    def test_session_total_triggers(self):
+    def test_session_total_speaks(self):
         recs = [reply(str(i), w1=50_000, out=0) for i in range(60)]  # 60 x $0.40 = $24
         self.cfg.warn_turn_usd = 0
-        out = meter_hook.run(self.event(self.transcript(*recs)), self.cfg)
-        self.assertIn("session $24", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("session $24", self.hook(self.transcript(*recs))["systemMessage"])
 
-    def test_auto_off_only_warns(self):
-        self.cfg.auto_handoff = False
-        out = meter_hook.run(self.event(self.transcript(reply("a", read=160_000))), self.cfg)
-        self.assertNotIn("Handoff note path", out["hookSpecificOutput"]["additionalContext"])
-        self.assertTrue(out["systemMessage"].endswith(
-            "Finish this task, type handoff, then /clear and go."))
+    def test_no_block_by_default(self):
+        out = self.hook(self.transcript(reply("a", model="claude-fable-5-2", w1=500_000)))
+        self.assertNotIn("decision", out)
 
-    def test_block(self):
-        path = self.transcript(reply("a", read=410_000))
-        self.assertEqual(meter_hook.run(self.event(path), self.cfg)["decision"], "block")
-
-    def test_block_on_turn_cost(self):
+    def test_block_is_opt_in(self):
+        self.cfg.block_k = 400
+        self.assertEqual(self.hook(self.transcript(reply("a", read=410_000)))["decision"], "block")
+        self.cfg.block_k, self.cfg.block_turn_usd = 0, 3.0
         path = self.transcript(reply("a", model="claude-fable-5-2", w1=200_000))  # $3.20
-        self.assertEqual(meter_hook.run(self.event(path), self.cfg)["decision"], "block")
+        self.assertEqual(self.hook(path, session="s2")["decision"], "block")
 
     def test_bypass(self):
+        self.cfg.block_k = 400
         path = self.transcript(reply("a", read=410_000))
         for prompt in ("handoff please", "/handoff", "/context-handoff:handoff", "go on #override"):
-            out = meter_hook.run(self.event(path, prompt), self.cfg)
-            self.assertNotIn("decision", out, prompt)
+            self.assertNotIn("decision", self.hook(path, prompt) or {}, prompt)
 
-    def test_zero_turns_limit_off(self):
-        self.cfg.block_k = 0
+    def test_background_reports_get_no_message_and_no_block(self):
+        self.cfg.block_k = 400
         path = self.transcript(reply("a", read=410_000))
-        self.assertNotIn("decision", meter_hook.run(self.event(path), self.cfg))
+        self.assertIsNone(self.hook(path, "<task-notification>\n<task-id>x</task-id>"))
+        self.assertIn("410K", self.hook(path)["decision"] and self.hook(path)["reason"])
+
+    def test_reading_kept_for_the_statusline(self):
+        self.hook(self.transcript(reply("a", read=1000)))
+        reading = sessions.SessionStore.from_config(self.cfg).meta("s1")["meter"]
+        self.assertEqual(reading["ctx"], 1010)
+        self.assertEqual(reading["model"], "claude-opus-5-5")
 
     def test_cold_turn_projection(self):
         r = meter.measure(claude.read(self.transcript(reply("a", read=400_000, inp=0))), self.cfg.prices)
         self.assertAlmostEqual(r.cold_turn_usd, 3.20)
 
     def test_log_written(self):
-        meter_hook.run(self.event(self.transcript(reply("a", read=1000))), self.cfg)
+        self.hook(self.transcript(reply("a", read=1000)))
         self.assertTrue((self.cfg.state / "meter.jsonl").read_text().strip())
+
+    def test_no_asked_marker_files(self):
+        self.hook(self.transcript(reply("a", read=160_000)))
+        self.assertEqual([p.name for p in self.cfg.state.iterdir() if p.name.startswith("asked-")], [])
 
     def test_missing_transcript(self):
         self.assertIsNone(meter_hook.run({"transcript_path": "/nonexistent"}, self.cfg))
@@ -188,40 +205,32 @@ class ColdReturn(Base):
         r["timestamp"] = iso(time.time() - idle_min * 60)
         return self.transcript(r, *after)
 
-    def save_note(self, session="s1", age_min=100):
-        store = notes.NoteStore.from_config(self.cfg)
-        p = store.new_path(str(self.dir / "proj"), session=session)
-        p.write_text("# note\n")
-        t = time.time() - age_min * 60
-        os.utime(p, (t, t))
-        return p
+    def test_says_what_going_on_costs_once_and_does_not_block(self):
+        path = self.session()
+        out = meter_hook.run(self.event(path), self.cfg)
+        self.assertNotIn("decision", out)
+        for part in ("90 min ago", "200K tokens", "$1.60", "/clear is cheaper"):
+            self.assertIn(part, out["systemMessage"])
+        again = meter_hook.run(self.event(path, "next"), self.cfg) or {}
+        self.assertNotIn("90 min ago", again.get("systemMessage", ""))
 
-    def test_blocks_and_points_to_the_ready_note(self):
-        self.save_note()
+    def test_cold_block_is_opt_in(self):
+        self.cfg.cold_block = True
         out = meter_hook.run(self.event(self.session()), self.cfg)
         self.assertEqual(out["decision"], "block")
-        for part in ("90 min ago", "200K tokens", "$1.60", "note from 100 min ago", "/clear, then go"):
-            self.assertIn(part, out["reason"])
-
-    def test_without_a_note_it_does_not_promise_one(self):
-        out = meter_hook.run(self.event(self.session()), self.cfg)
-        self.assertEqual(out["decision"], "block")
-        self.assertIn("no unused handoff note", out["reason"])
-        self.assertNotIn("then go", out["reason"])
-
-    def test_another_sessions_note_is_not_offered(self):
-        self.save_note(session="s2")
-        self.assertIn("no unused handoff note", meter_hook.run(self.event(self.session()), self.cfg)["reason"])
+        self.assertIn("#override", out["reason"])
 
     def test_warm_or_small_sessions_are_not_blocked(self):
         for path in (self.session(idle_min=50), self.session(read=90_000)):
             self.assertNotIn("decision", meter_hook.run(self.event(path), self.cfg) or {})
 
     def test_override_and_handoff_pass(self):
+        self.cfg.cold_block = True
         for prompt in ("go on #override", "handoff"):
             self.assertNotIn("decision", meter_hook.run(self.event(self.session(), prompt), self.cfg))
 
     def test_background_task_reports_are_never_blocked(self):
+        self.cfg.cold_block, self.cfg.block_k = True, 400
         prompt = "<task-notification>\n<task-id>x</task-id>"
         for path in (self.session(), self.session(read=450_000, idle_min=1)):
             self.assertNotIn("decision", meter_hook.run(self.event(path, prompt), self.cfg) or {})
@@ -239,45 +248,6 @@ class ColdReturn(Base):
         self.assertIsNone(meter_hook.run(self.event(self.session(450_000, 90, boundary)), self.cfg))
         path = self.session(450_000, 90, boundary, reply("b", read=60_000, inp=0))
         self.assertEqual(claude.read(path).context, 60_000)
-
-
-class NoteRefresh(Base):
-    def ask(self, read):
-        out = meter_hook.run(self.event(self.transcript(reply("a", read=read, inp=0))), self.cfg)
-        ctx = (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
-        found = [line for line in ctx.splitlines() if line.startswith(meter_hook.PATH_LINE)]
-        return Path(found[0][len(meter_hook.PATH_LINE):]) if found else None
-
-    def test_asked_before_the_warn_limit_then_quiet_then_again_after_growth(self):
-        self.assertIsNone(self.ask(90_000))
-        self.assertIsNotNone(self.ask(105_000))
-        self.assertIsNone(meter_hook.run(self.event(self.transcript(reply("a", read=120_000))), self.cfg))
-        self.assertIsNotNone(self.ask(156_000))
-        self.assertIsNone(self.ask(200_000))
-        self.assertIsNotNone(self.ask(206_000))
-
-    def test_update_goes_to_the_same_file(self):
-        first = self.ask(105_000)
-        first.write_text("# note\n")
-        self.assertEqual(self.ask(160_000), first)
-
-    def test_a_note_already_resumed_is_not_reused(self):
-        first = self.ask(105_000)
-        first.write_text("# note\n")
-        notes.NoteStore.from_config(self.cfg).mark_used(first)
-        store = notes.NoteStore.from_config(self.cfg)
-        self.assertIsNone(store.ready(str(self.dir / "proj"), "s1"))
-
-    def test_growth_is_measured_from_the_smaller_size_after_a_compaction(self):
-        st = state.State(self.cfg.state)
-        self.assertTrue(st.note_due("s", 200_000, 50_000))
-        self.assertFalse(st.note_due("s", 110_000, 50_000))
-        self.assertTrue(st.note_due("s", 161_000, 50_000))
-
-    def test_refresh_zero_asks_once(self):
-        self.cfg.refresh_k = 0
-        self.assertIsNotNone(self.ask(105_000))
-        self.assertIsNone(self.ask(300_000))
 
 
 class Resume(Base):
@@ -316,7 +286,7 @@ class Resume(Base):
         self.assertEqual(out["initialUserMessage"], resume.FIRST_MESSAGE)
         self.assertIn("Open items and next steps", out["initialUserMessage"])
 
-    def test_resume_line_shown_and_relayed(self):
+    def test_resume_line_shown_to_the_owner_only(self):
         self.note("proj-20990101-0100.md", text="# fresh\n")
         out = resume.run(self.ev(), self.cfg)
         self.assertEqual(
@@ -325,7 +295,8 @@ class Resume(Base):
             "(old-format note, matched by folder name 'proj' only)",
         )
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(claude.relay(out["systemMessage"])))
+        self.assertTrue(ctx.startswith(resume.PREAMBLE))
+        self.assertNotIn(out["systemMessage"], ctx)
         self.assertIn("# fresh", ctx)
 
     def test_after_compaction_note_added_but_kept_for_clear(self):
@@ -362,7 +333,7 @@ class Config(unittest.TestCase):
     def test_file_and_env(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "c.json"
-            p.write_text(json.dumps({"warn_k": 100, "auto_handoff": False,
+            p.write_text(json.dumps({"warn_k": 100, "cold_block": True, "refresh_k": 9,
                                      "prices": {"claude-opus-5-5": [1, 2, 0.1]}}))
             os.environ["CONTEXT_HANDOFF_WARN_TURN_USD"] = "0.75"
             try:
@@ -370,7 +341,8 @@ class Config(unittest.TestCase):
             finally:
                 del os.environ["CONTEXT_HANDOFF_WARN_TURN_USD"]
         self.assertEqual(cfg.warn_k, 100)
-        self.assertFalse(cfg.auto_handoff)
+        self.assertTrue(cfg.cold_block)
+        self.assertFalse(hasattr(cfg, "refresh_k"))  # a key from 0.1.7 is ignored
         self.assertEqual(cfg.warn_turn_usd, 0.75)
         self.assertEqual(prices.lookup("claude-opus-5-5", cfg.prices).input, 1.0)
 
@@ -429,9 +401,12 @@ class Adapters(Base):
             def block(self, reason):
                 return {"blocked": reason}
 
-        path = self.transcript(reply("a", read=410_000))
-        out = meter_hook.run(self.event(path), self.cfg, Other())
-        self.assertIn("(Agent saves a note), then /new", out["blocked"])
+        self.cfg.block_k = 400
+        out = meter_hook.run(self.event(self.transcript(reply("a", read=410_000))), self.cfg, Other())
+        self.assertIn("410K", out["blocked"])
+        r = dict(reply("b", read=200_000, inp=0), timestamp=iso(time.time() - 7200))
+        out = meter_hook.run(self.event(self.transcript(r), session="s2"), self.cfg, Other())
+        self.assertIn("/new is cheaper", out["systemMessage"])
 
     def test_check_with_tool_flag(self):
         p = self.transcript(reply("a", w1=100_000))
@@ -455,12 +430,6 @@ class Parts(Base):
     def test_cold_cost_is_context_at_the_1h_write_price(self):
         t = usage.Turn("claude-opus-5-5", cache_read=1_000_000)
         self.assertAlmostEqual(t.cold_cost(prices.lookup(t.model)), 8.0)
-
-    def test_state_first_time_once_per_session(self):
-        st = state.State(self.cfg.state)
-        self.assertTrue(st.note_due("s1", 0, 0))
-        self.assertFalse(st.note_due("s1", 0, 0))
-        self.assertTrue(st.note_due("s2", 0, 0))
 
     def test_note_store_marks_used(self):
         store = notes.NoteStore(self.cfg.notes)
@@ -491,7 +460,7 @@ class StressFindings(Base):
         return resume.run({"cwd": cwd or self.cwd, "source": source}, self.cfg)
 
     def context(self, out):
-        return out["hookSpecificOutput"]["additionalContext"]
+        return ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext", "")
 
     # CH1: the note reaches the new session as data, inside a fence
 
@@ -542,7 +511,7 @@ class StressFindings(Base):
         self.assertIn("old-format note proj-20261126-0900.md not loaded", out["systemMessage"])
         self.assertIn("/elsewhere/proj", out["systemMessage"])
         self.assertNotIn("# old", self.context(out))
-        self.assertNotIn("initialUserMessage", out["hookSpecificOutput"])
+        self.assertNotIn("hookSpecificOutput", out)
         self.assertEqual(self.store.newest_unused(self.cwd).name, "proj-20261126-0900.md")  # not marked used
 
     # CH3: a used-list that cannot be written must not drop the note
@@ -557,7 +526,6 @@ class StressFindings(Base):
             os.chmod(self.cfg.notes, 0o755)
         self.assertIn("# fresh", self.context(out))
         self.assertIn("warning: could not record the note as used", out["systemMessage"])
-        self.assertIn("warning: could not record the note as used", self.context(out))
 
     # CH4: a line break in a folder name must not break the used-list
 
@@ -610,13 +578,13 @@ class StressFindings(Base):
         self.assertNotEqual(self.store.new_path(self.cwd, at), self.store.new_path(self.cwd, at))
         self.assertRegex(a.name, r"^proj-[0-9a-f]{8}-20261126-094307-[0-9a-f]{6}\.md$")
         self.assertNotEqual(a.name[:14], self.store.new_path("/other/proj", at, session="sA").name[:14])
-        path = self.transcript(reply("a", read=160_000))
+        path = self.transcript(reply("a", read=1000))
         told = [
-            self.context(meter_hook.run(self.event(path, session=sid), self.cfg)).split(meter_hook.PATH_LINE)[1]
-            .split("\n")[0]
+            self.context(meter_hook.run(self.event(path, "/handoff", session=sid), self.cfg))
+            .split(meter_hook.PATH_LINE)[1].split("\n")[0]
             for sid in ("sA", "sB")
         ]
-        self.assertNotEqual(told[0], told[1])
+        self.assertNotEqual(Path(told[0]).parent, Path(told[1]).parent)
 
     # CH7: the code names the note for /handoff too; the command does not ask the model to
 
@@ -625,18 +593,25 @@ class StressFindings(Base):
             out = meter_hook.run({"session_id": "s1", "cwd": self.cwd, "prompt": prompt}, self.cfg)
             self.assertNotIn("systemMessage", out)
             ctx = self.context(out)
-            self.assertTrue(ctx.startswith(meter_hook.PATH_LINE + str(self.cfg.notes) + os.sep), ctx)
+            folder = sessions.SessionStore.from_config(self.cfg).dir("s1")
+            self.assertTrue(ctx.startswith(meter_hook.PATH_LINE + str(folder) + os.sep), ctx)
             target = Path(ctx[len(meter_hook.PATH_LINE):].split("\n")[0])
-            self.assertRegex(target.name, r"^proj-" + notes.cwd_key(self.cwd) + r"-\d{8}-\d{6}-[0-9a-f]{6}\.md$")
+            self.assertRegex(target.name, r"^handoff-\d{8}-\d{6}\.md$")
             self.assertIn("exactly this path", ctx)
             # A plain "handoff" has no command text: the hook brings the note's format too.
             self.assertEqual("Open items and next steps" in ctx, not prompt.startswith("/"))
         self.assertIsNone(meter_hook.run({"session_id": "s1", "cwd": self.cwd, "prompt": "hello"}, self.cfg))
+        # Without a session id there is no session folder: a path in the notes directory, as before.
+        ctx = self.context(meter_hook.run({"cwd": self.cwd, "prompt": "/handoff"}, self.cfg))
+        target = Path(ctx[len(meter_hook.PATH_LINE):].split("\n")[0])
+        self.assertRegex(target.name, r"^proj-" + notes.cwd_key(self.cwd) + r"-\d{8}-\d{6}-[0-9a-f]{6}\.md$")
 
     def test_ch7_path_is_added_to_the_let_through_notice_of_an_expensive_session(self):
+        self.cfg.block_k = 400
         path = self.transcript(reply("a", read=410_000))
         out = meter_hook.run(self.event(path, "/handoff"), self.cfg)
-        self.assertIn("prompt let through", out["systemMessage"])
+        self.assertNotIn("decision", out)
+        self.assertIn("context 410K", out["systemMessage"])
         self.assertIn(meter_hook.PATH_LINE, self.context(out))
         override = meter_hook.run(self.event(path, "x #override"), self.cfg)
         self.assertNotIn(meter_hook.PATH_LINE, self.context(override))
@@ -682,18 +657,6 @@ class StressFindings(Base):
         self.assertIn(f"cut at {resume.MAX_BYTES} bytes", ctx)
 
     # CH9: any session id gives a marker; the log does not grow without limit
-
-    def test_ch9_odd_session_ids_are_asked_once(self):
-        st = state.State(self.cfg.state)
-        for sid in ("a/b", "../../up", "nul\x00inside", "s" * 5000):
-            self.assertTrue(st.note_due(sid, 0, 0), sid[:20])
-            self.assertFalse(st.note_due(sid, 0, 0), sid[:20])
-        self.assertEqual(len(list(self.cfg.state.iterdir())), 4)
-
-    def test_ch9_marker_written_before_the_change_still_counts(self):
-        self.cfg.state.mkdir()
-        (self.cfg.state / "asked-s1").touch()
-        self.assertFalse(state.State(self.cfg.state).note_due("s1", 0, 0))
 
     def test_ch9_meter_log_rotates_at_the_size_limit(self):
         st = state.State(self.cfg.state, log_max_kb=1)

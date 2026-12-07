@@ -1,5 +1,5 @@
 {
-  "description": "Log every prompt, write a verbatim session note before each compaction, save the compaction summary, put the note back after it, and meter cost quietly",
+  "description": "Log every prompt, write a verbatim session note before each compaction and when a session ends, put it back after compaction or /clear, point a new window to an unfinished note, and meter cost quietly",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -36,7 +36,6 @@
     ],
     "SessionStart": [
       {
-        "matcher": "clear|compact",
         "hooks": [
           {
             "type": "command",
@@ -53,6 +52,17 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/context-handoff\" stop",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/context-handoff\" end",
+            "timeout": 30
           }
         ]
       }

@@ -1,5 +1,5 @@
 {
-  "description": "Meter session cost, ask for a handoff note when it gets expensive, load the note after /clear, and shape auto-compaction summaries like a handoff note",
+  "description": "Log every prompt, write a verbatim session note before each compaction, save the compaction summary, and put the note back after it",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -18,6 +18,17 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/context-handoff\" precompact",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/context-handoff\" postcompact",
             "timeout": 10
           }
         ]

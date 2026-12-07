@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-07
 
 Version 2 makes built-in auto-compaction the only automatic handoff and keeps everything the owner
-typed on disk. It lands in five pull requests.
+typed on disk. `/clear` and `go` are no longer part of the normal flow.
 
 - **Per-session folder** `~/.claude/context-handoff/sessions/<session id>/` with `meta.json` and
   `prompts.jsonl`. The session's **anchor** is the git root of the folder it started in, set once; every
@@ -43,6 +43,10 @@ typed on disk. It lands in five pull requests.
   with the old one by the Claude Code process id (nearest `claude` ancestor), then by the transcript's
   `derived-from` record, then by the same anchor within 120 s, and adds the old note like after a
   compaction. `initialUserMessage: "go"` is gone.
+- **`context-handoff doctor`** prints the effective auto-compact window per model and where it comes from
+  (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `modelSettings`, top level, "auto"), warns when a per-model "auto"
+  hides the top-level value or a window is under 100,000, and shows the plugin's own limits and opt-in
+  blocks. It only reads; the plugin never edits settings.
 - **New windows get a one-line pointer**, once, to an unfinished note of the same anchor or root within
   `max_age_min`; never the full note. `SessionStart` now runs for every source.
 

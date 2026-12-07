@@ -25,6 +25,19 @@ typed on disk. It lands in five pull requests.
 - **`SessionStart` after a compaction** adds at most ~8,000 characters of the note: open PRs, branches,
   running tasks, then the user's messages newest first, verbatim, and the paths of the full note and the
   prompt log. It falls back to the newest unused note in `~/.claude/handoffs/` when there is no recent one.
+- **Quiet meter.** No more banner the model repeats every turn (`relay()` is gone), no model-written note
+  requests, no `refresh_k`, no default blocks. One `systemMessage`, to the owner only, the first time each
+  limit is crossed in a session: `warn_k` (150K), the new `notify_k` (250K), `warn_turn_usd`,
+  `warn_session_usd`. A long pause on a big context gets one cost message per pause. Blocks are opt-in:
+  `block_k` and `block_turn_usd` now default to 0, and the new `cold_block` to false. `auto_handoff` and
+  `refresh_k` are removed (ignored if set); per-session state is in `meta.json`, so no new `asked-*` files.
+- **`context-handoff statusline`**: context, last-turn and session cost, and when the note was saved. An
+  existing statusLine command can be composed in with `statusline_command`. The plugin does not edit
+  settings.
+- **`Stop` hook** keeps Claude Code's `background_tasks` and the last reply in `meta.json`; the next note
+  lists them. It replies nothing.
+- **`/handoff`** no longer dictates the reply (no "two lines", no "/clear, then go"). The note goes to
+  `sessions/<id>/handoff-<time>.md`, a path the hook gives.
 
 ## 0.1.7 — 2026-12-04
 

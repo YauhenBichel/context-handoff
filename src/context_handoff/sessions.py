@@ -1,0 +1,259 @@
+"""Per-session storage, keyed by session id and anchored to a git root.
+
+Everything a session leaves behind lives in one folder,
+`<state>/sessions/<session id>/`:
+
+    meta.json      anchor, every git root the session touched, small state
+    prompts.jsonl  every prompt the owner typed, verbatim, append-only
+
+Later releases add the deterministic note and the compaction summaries there.
+
+The **anchor** is the git toplevel of the working directory at the session's
+first hook call (the directory itself outside a repository). It is stored once
+and never computed again, so a session that moves between folders (`cd` into
+another repository, a scratchpad, a sibling project) keeps its notes in one
+place. Every root it touches is recorded too.
+
+`<state>/index.jsonl` is append-only, one record per saved artefact:
+`{session, anchor, roots, ts, kind, path}`. A lookup by the git root of a
+working directory finds a session whose anchor, or any root it touched, is that
+root, wherever its working directory drifted.
+
+Files are created with mode 0600 and folders with 0700: the prompt log holds
+whatever the owner typed or pasted. Nothing here is ever sent anywhere.
+
+Writing is best effort, like the rest of the plugin's state: an OSError never
+stops a hook.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+from .config import Config
+
+SESSIONS = "sessions"
+INDEX = "index.jsonl"
+META = "meta.json"
+PROMPTS = "prompts.jsonl"
+SAFE_ID = re.compile(r"[\w-]{1,128}")
+
+
+def now_iso(now: dt.datetime | None = None) -> str:
+    return (now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds")
+
+
+def git_root(cwd: str) -> str:
+    """The git toplevel that holds `cwd`, or "" outside a repository.
+
+    It looks for a `.git` entry (a folder, or a file in a worktree or a
+    submodule) from `cwd` upwards, without running git: a hook must be fast.
+    """
+    if not cwd or not os.path.isabs(cwd):
+        return ""
+    here = os.path.normpath(cwd)
+    while True:
+        if os.path.lexists(os.path.join(here, ".git")):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return ""
+        here = parent
+
+
+def anchor_for(cwd: str) -> str:
+    """The git root of `cwd`, or `cwd` itself outside a repository."""
+    return git_root(cwd) or (os.path.normpath(cwd) if cwd else "")
+
+
+def dirname_for(session: str) -> str:
+    """A folder name for `session`: the id itself when it is safe, else a hash of it."""
+    if SAFE_ID.fullmatch(session):
+        return session
+    return "h-" + hashlib.sha256(session.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def _open_private(path: Path, append: bool) -> int:
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | (os.O_APPEND if append else os.O_TRUNC)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # a file created before by someone else's umask
+    except OSError:
+        pass
+    return fd
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace `path` with `text`, mode 0600, never half-written. Raises OSError."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = _open_private(tmp, append=False)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def append_private(path: Path, line: str) -> None:
+    """Append one line to `path`, mode 0600. Raises OSError."""
+    fd = _open_private(path, append=True)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(line.rstrip("\n") + "\n")
+
+
+def _mkdir_private(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+class SessionStore:
+    def __init__(self, root: Path):
+        self.root = root  # the plugin's state folder
+
+    @classmethod
+    def from_config(cls, cfg: Config) -> SessionStore:
+        return cls(cfg.state)
+
+    @property
+    def index_file(self) -> Path:
+        return self.root / INDEX
+
+    def dir(self, session: str) -> Path:
+        return self.root / SESSIONS / dirname_for(session)
+
+    def path(self, session: str, name: str) -> Path:
+        return self.dir(session) / name
+
+    # meta.json
+
+    def meta(self, session: str) -> dict:
+        try:
+            data = json.loads(self.path(session, META).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_meta(self, session: str, meta: dict) -> None:
+        try:
+            _mkdir_private(self.dir(session))
+            write_private(self.path(session, META), json.dumps(meta, indent=1, sort_keys=True))
+        except OSError:
+            pass
+
+    def open(self, session: str, cwd: str, transcript: str = "") -> dict:
+        """The session's meta, with the anchor set on the first call and `cwd`'s root added.
+
+        Saved only when something changed, so a prompt in a known folder costs
+        one small read. A new anchor or root also adds a `session` record to the
+        index, so a lookup from that root finds this session.
+        """
+        meta = self.meta(session)
+        changed = rooted = False
+        if not meta.get("anchor") and cwd:
+            meta.update(session=session, anchor=anchor_for(cwd), first_cwd=cwd, started=now_iso())
+            changed = True
+        if transcript and meta.get("transcript") != transcript:
+            meta["transcript"] = transcript
+            changed = True
+        if cwd:
+            rooted = add_roots(meta, [anchor_for(cwd)])
+        if changed or rooted:
+            self.save_meta(session, meta)
+        if rooted:
+            self.index_add(session, meta, "session")
+        return meta
+
+    # prompts.jsonl
+
+    def log_prompt(self, session: str, cwd: str, prompt: str, kind: str = "user") -> None:
+        """Append the prompt verbatim; `kind` is "user", or "task" for a background task's report."""
+        record = {"ts": now_iso(), "kind": kind, "cwd": cwd, "prompt": prompt}
+        try:
+            _mkdir_private(self.dir(session))
+            append_private(self.path(session, PROMPTS), json.dumps(record, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def prompts(self, session: str) -> list[dict]:
+        return _read_jsonl(self.path(session, PROMPTS))
+
+    # index.jsonl
+
+    def index_add(self, session: str, meta: dict, kind: str, path: Path | str = "") -> None:
+        record = {
+            "session": session, "anchor": meta.get("anchor", ""), "roots": list(meta.get("roots") or []),
+            "ts": now_iso(), "kind": kind, "path": str(path),
+        }
+        try:
+            _mkdir_private(self.root)
+            append_private(self.index_file, json.dumps(record, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def index(self) -> list[dict]:
+        return _read_jsonl(self.index_file)
+
+    def find(self, cwd: str, kinds: tuple[str, ...] = (), since: float = 0.0,
+             exclude: str = "") -> dict | None:
+        """The newest index record for `cwd`'s root (its anchor or a root it touched), or None.
+
+        `kinds` limits the record kinds, `since` (epoch seconds) their age, and
+        `exclude` leaves out one session (usually the caller's own).
+        """
+        here = anchor_for(cwd)
+        if not here:
+            return None
+        best = None
+        for rec in self.index():
+            if kinds and rec.get("kind") not in kinds:
+                continue
+            if exclude and rec.get("session") == exclude:
+                continue
+            at = epoch(rec.get("ts"))
+            if at is None or at < since:
+                continue
+            roots = [rec.get("anchor")] + list(rec.get("roots") or [])
+            if here in roots and (best is None or at >= best[0]):
+                best = (at, rec)
+        return best[1] if best else None
+
+
+def add_roots(meta: dict, roots) -> bool:
+    """Add new roots to `meta["roots"]`, keeping their order; True when one was new."""
+    known = list(meta.get("roots") or [])
+    seen = set(known)
+    new = []
+    for root in roots:
+        if root and root not in seen:
+            seen.add(root)
+            new.append(root)
+    if new:
+        meta["roots"] = known + new
+    return bool(new)
+
+
+def epoch(stamp) -> float | None:
+    try:
+        return dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            # Not splitlines(): a prompt can hold U+2028 and other line breaks that JSON keeps raw.
+            lines = f.read().split("\n")
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out

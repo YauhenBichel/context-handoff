@@ -44,6 +44,23 @@ What you see, once, when a session first passes 150K:
 would cost $1.46 (claude-opus-5-5 prices).
 ```
 
+## What changed in 0.2.0
+
+- **Python writes the note, not Claude.** It is built from the transcript
+  before every compaction and every `/clear`, so no turn is spent writing it
+  and nothing you typed is paraphrased.
+- **Auto-compaction is the handoff.** `/clear` is optional and loses nothing;
+  there is no `go` to type.
+- **Every prompt is logged** verbatim, locally, in the session's folder. Read
+  [Privacy](#privacy) first.
+- **A quiet meter.** No banner on every reply, one message per limit, and
+  blocks only if you turn them on.
+- **New commands**: `context-handoff doctor` (the auto-compact window really in
+  effect, per model) and `context-handoff statusline`.
+- **Upgrading from 0.1.x**: old notes are still read; `auto_handoff` and
+  `refresh_k` are ignored. See [Notes from 0.1.x](#notes-from-01x) and the
+  [changelog](CHANGELOG.md).
+
 ## When to use it, and when not
 
 Use it when you work in Claude Code for hours in one session, when long sessions cost more than you expect,
@@ -96,8 +113,10 @@ claude plugin marketplace add YauhenBichel/context-handoff
 claude plugin install context-handoff@context-handoff
 ```
 
-Restart Claude Code (or start a new session) to load the hooks. The meter
-line appears from the second prompt of a session.
+Restart Claude Code (or start a new session) to load the hooks. Then check at
+what size each model really compacts with `context-handoff doctor` (see
+[Use](#use)). The meter stays silent until a limit is crossed; the
+[statusline](#use) shows it all the time.
 
 Requires Python 3.10 or newer on `PATH` as `python3`. No other dependencies.
 
@@ -348,8 +367,9 @@ Run `context-handoff report 14` to see where your own cost goes.
 The prompt cache expires. Claude Code caches the conversation for one hour;
 after a longer pause the next turn writes the whole context into the cache
 again at 2× the input price. On a 400K-token session that is about $3.20 for
-one turn on Claude Opus 5.5. The meter shows this "cold turn" cost before each
-prompt.
+one turn on Claude Opus 5.5. When you come back to a big context after such a
+pause, the meter says what that "cold turn" costs, once per pause; the
+statusline shows the context size all the time.
 
 ### How do I continue a Claude Code session after `/clear`?
 

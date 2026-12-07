@@ -219,6 +219,26 @@ class SessionStore:
                 best = (at, rec)
         return best[1] if best else None
 
+    def unfinished(self, cwd: str, since: float = 0.0, exclude: str = "") -> dict | None:
+        """The newest `note` record for `cwd`'s root that no later `loaded` or `pointed` record closed."""
+        here = anchor_for(cwd)
+        if not here:
+            return None
+        latest: dict[str, tuple[float, dict]] = {}
+        closed: dict[str, float] = {}
+        for rec in self.index():
+            session, at = rec.get("session"), epoch(rec.get("ts"))
+            if not isinstance(session, str) or at is None or session == exclude:
+                continue
+            if rec.get("kind") in ("loaded", "pointed"):
+                closed[session] = max(at, closed.get(session, 0.0))
+            elif rec.get("kind") == "note" and at >= since:
+                if here in [rec.get("anchor")] + list(rec.get("roots") or []):
+                    if session not in latest or at >= latest[session][0]:
+                        latest[session] = (at, rec)
+        open_notes = [(at, rec) for s, (at, rec) in latest.items() if at > closed.get(s, -1.0)]
+        return max(open_notes, key=lambda t: t[0])[1] if open_notes else None
+
 
 def add_roots(meta: dict, roots) -> bool:
     """Add new roots to `meta["roots"]`, keeping their order; True when one was new."""

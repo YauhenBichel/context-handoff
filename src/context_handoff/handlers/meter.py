@@ -28,6 +28,7 @@ from .. import adapters, meter, notes
 from ..adapters.base import Adapter
 from ..config import Config
 from ..meter import Reading
+from ..sessions import SessionStore
 from ..state import State
 
 EVENT = "UserPromptSubmit"
@@ -55,6 +56,11 @@ def run(event: dict, cfg: Config, adapter: Adapter | None = None) -> dict | None
     session = _text(event.get("session_id"))
     cwd = _text(event.get("cwd"))
     prompt = _text(event.get("prompt"))
+    if session:
+        # First, before anything that reads the transcript: what the owner typed is never lost.
+        store = SessionStore.from_config(cfg)
+        store.open(session, cwd, path)
+        store.log_prompt(session, cwd, prompt, "task" if prompt.lstrip().startswith(BACKGROUND) else "user")
     # The owner asks for the note: say where it goes, metered session or not.
     where = _owner_asked(cfg, cwd, session, prompt) if meter.asks_for_handoff(prompt) else ""
     only_where = adapter.notice(EVENT, "", where) if where else None

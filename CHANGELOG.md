@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Version 2 makes built-in auto-compaction the only automatic handoff and keeps everything the owner
+typed on disk. It lands in five pull requests.
+
+- **Per-session folder** `~/.claude/context-handoff/sessions/<session id>/` with `meta.json` and
+  `prompts.jsonl`. The session's **anchor** is the git root of the folder it started in, set once; every
+  git root it touches is recorded, so a session that moves between repositories keeps one home.
+- **Prompt log**: the `UserPromptSubmit` hook appends every prompt verbatim to `prompts.jsonl` (mode
+  0600, folder 0700) before it does anything else. Background-task reports are logged as `kind: task`.
+  Nothing is pruned. The README's Privacy section names the risk: it keeps whatever you paste.
+- **Index** `~/.claude/context-handoff/index.jsonl`, append-only: one record per saved artefact with
+  the session, its anchor and roots. A lookup by the git root of any folder the session touched finds it.
+- Notes in `~/.claude/handoffs/` are read as before.
+
 ## 0.1.7 — 2026-12-04
 
 - **Coming back after a long pause is blocked** when the last reply is `cold_min` (60) minutes old or

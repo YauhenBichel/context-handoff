@@ -141,7 +141,7 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 | `max_age_min` | 4320 | notes older than this are not resumed |
 | `prune_days` | 30 | **notes older than this are deleted**; 0 keeps them all (see [Notes](#notes)) |
 | `handoff_dir` | `~/.claude/handoffs` | where notes go (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
-| `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`) and per-session markers |
+| `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), per-session markers, `sessions/` and `index.jsonl` |
 | `log_max_kb` | 1024 | `meter.jsonl` is renamed to `meter.jsonl.1` past this size; 0 never rotates |
 | `prices` | see [prices.py](src/context_handoff/prices.py) | `{"model-prefix": [input, output, cache_read]}` per million tokens |
 
@@ -150,6 +150,25 @@ Example `~/.claude/context-handoff.json`:
 ```json
 { "warn_turn_usd": 1.0, "warn_session_usd": 50, "prices": { "claude-opus-5-5": [4.0, 20.0, 0.20] } }
 ```
+
+## Session folder and prompt log
+
+Each session gets its own folder, keyed by its session id:
+
+```
+~/.claude/context-handoff/sessions/<session id>/
+    meta.json      the anchor, every git root the session touched
+    prompts.jsonl  every prompt you typed, verbatim, append-only (mode 0600)
+~/.claude/context-handoff/index.jsonl   one line per saved artefact: session, anchor, roots, time
+```
+
+The **anchor** is the git root of the folder the session started in (the
+folder itself outside a repository). It is set once: a session that `cd`s into
+other repositories keeps one folder and one anchor, and records each root it
+touched. A lookup from any of those roots finds the session. The prompt log is
+written by the `UserPromptSubmit` hook before anything else, so a prompt is on
+disk even if the rest of the hook fails. Reports from background tasks are
+logged too, as `"kind": "task"`. See [Privacy](#privacy) for what that means.
 
 ## Notes
 
@@ -232,6 +251,19 @@ the cheaper, sharper way when you are at the keyboard.
 Everything runs locally. The plugin reads your transcripts in `~/.claude` and
 writes notes and a log there. Nothing is sent anywhere. Do not put secrets in
 handoff notes.
+
+**The prompt log is a known risk.** `sessions/<id>/prompts.jsonl` keeps every
+prompt you type, verbatim and forever, *including anything you paste into
+it*: a token, a password, a customer record. That is the point of the log
+(nothing you asked for is lost), and it is also why you should treat it like
+your shell history:
+
+- it stays on your machine, mode 0600 in a 0700 folder, and is never sent
+  anywhere by the plugin; it is only ever shown again to the same session;
+- it is not pruned (Claude Code's own `cleanupPeriodDays` does not touch it);
+- if you pasted a secret, rotate the secret, then delete the line or the
+  session's folder by hand: `rm -r ~/.claude/context-handoff/sessions/<id>`;
+- leave `~/.claude/context-handoff/` out of backups and syncs you share.
 
 ## FAQ
 

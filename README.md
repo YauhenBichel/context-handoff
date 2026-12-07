@@ -50,25 +50,30 @@ usage reports alone, a tool such as ccusage does that; context-handoff adds the 
 
 ## How it works
 
-1. **Meter** (`UserPromptSubmit` hook). Before each prompt it reads the
-   session transcript and computes, at API list prices:
-   - the context the next turn will re-send,
-   - what the last turn cost,
-   - what the whole session cost,
-   - what one cold turn would cost now.
-2. **Auto handoff**. From 100K context (`cold_k`), or over a warn limit, it
-   asks Claude to write a handoff note when the current task is done, and to
-   update that note each time the context has grown by another 50K.
-3. **Block**. Over a block limit, it holds the prompt until you type `handoff`
-   or add `#override`. It also holds the first prompt after a pause of an hour
-   or more on a context over 100K: the cache has expired, so that prompt would
-   pay to write the whole context again. The note from step 2 is already
-   there, so you type `/clear`, then `go`. Reports from background tasks are
-   never held.
-4. **Resume** (`SessionStart` hook, after `/clear`). It loads the newest
-   unused note for the working directory into the new session, so you type
-   `go` instead of pasting a prompt. Each note is loaded once, and the resume
-   line says which directory it was saved for.
+Built-in auto-compaction is the only automatic handoff. The plugin makes it
+lossless on disk, and otherwise stays out of the way.
+
+1. **Prompt log** (`UserPromptSubmit`). Every prompt you type is appended,
+   verbatim, to the session's `prompts.jsonl` before anything else happens.
+2. **Quiet meter** (same hook). It reads the transcript and computes, at API
+   list prices, the context the next turn re-sends, what the last turn cost,
+   what the session cost, and what one cold turn would cost. It adds nothing to
+   Claude's context. When a limit is first crossed (150K and 250K context, a
+   $0.50 turn, a $20 session) it shows you one message, once per limit per
+   session. After an hour's pause on a big context it says what going on will
+   cost, once. Nothing is blocked unless you turn a block on.
+3. **Session note before each compaction** (`PreCompact`). Python writes
+   `note.md` from the transcript: your messages since the previous compaction,
+   verbatim, the pull requests, branches and running background tasks, and the
+   files edited. See [Hands-free: auto-compact](#hands-free-auto-compact).
+4. **The model's summary** (`PostCompact`) is saved next to it.
+5. **Back into the context** (`SessionStart` after a compaction): about 8,000
+   characters of the note, newest messages first, with the paths of the full
+   files. You do nothing; the session simply continues.
+6. **Stop snapshot** (`Stop`). Claude Code's own list of background tasks is
+   kept for the next note. It replies nothing and costs nothing.
+7. **Statusline** (optional): `context-handoff statusline` shows
+   `ctx 152K · turn $0.31 · session $5.20 · note 14:02`.
 
 ## Install
 
@@ -114,10 +119,18 @@ claude plugin uninstall context-handoff@context-handoff
 
 ## Use
 
-- **Normal flow**: keep working. When the meter asks, Claude writes the note
-  after the current task and tells you. Run `/clear`, then type `go`.
-- **By hand**: `/context-handoff:handoff`, then `/clear` and `go`.
-- **Past a block**: start the prompt with `handoff`, or add `#override`.
+- **Normal flow**: keep working. Auto-compaction continues the session by
+  itself, and the note keeps what the summary might drop.
+- **A natural break**: type `/compact` whenever you like; the same note is
+  written first.
+- **A richer note in Claude's words**: `/context-handoff:handoff`. It is saved
+  in the session folder; the reply is not constrained.
+- **Past an opt-in block**: start the prompt with `handoff`, or add `#override`.
+- **Statusline**: set `"statusLine": {"type": "command", "command":
+  "python3 <plugin folder>/bin/context-handoff statusline"}` in your settings
+  yourself (or `context-handoff statusline` from the PyPI package). If you
+  already have a statusLine command, put it in `statusline_command` and both
+  lines are shown. The plugin never edits your settings.
 - **Check a session**: `python3 bin/context-handoff check <transcript.jsonl>`.
 - **Report** of the last N days (default 7):
   `python3 bin/context-handoff report 14`.
@@ -129,21 +142,28 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 
 | Key | Default | Meaning |
 |---|---|---|
-| `warn_k` | 150 | context size (thousands of tokens) that triggers a handoff |
-| `block_k` | 400 | context size that blocks prompts |
-| `warn_turn_usd` | 0.50 | cost of the last turn that triggers a handoff |
-| `block_turn_usd` | 3.00 | cost of the last turn that blocks prompts |
-| `warn_session_usd` | 20 | session total that triggers a handoff |
-| `auto_handoff` | true | Claude writes the note itself; false = only a warning |
-| `cold_k` | 100 | context size from which a note is kept ready, and a return after a long pause is blocked |
+| `warn_k` | 150 | context size (thousands of tokens) that shows one message |
+| `notify_k` | 250 | a second context size that shows one message |
+| `warn_turn_usd` | 0.50 | last-turn cost that shows one message |
+| `warn_session_usd` | 20 | session total that shows one message |
+| `block_k` | 0 (off) | opt-in: context size that holds prompts until `handoff` or `#override` |
+| `block_turn_usd` | 0 (off) | opt-in: last-turn cost that holds prompts |
+| `cold_k` | 100 | context size from which a long pause gets a cost message |
 | `cold_min` | 60 | minutes without a reply that count as a long pause (the cache lives at most an hour) |
-| `refresh_k` | 50 | ask for an updated note each time the context grew this much; 0 = ask once |
+| `cold_block` | false | opt-in: hold the first prompt after a long pause instead of a message |
+| `statusline_command` | "" | your own statusLine command (no shell syntax); its line is shown before ours |
 | `max_age_min` | 4320 | notes older than this are not resumed |
-| `prune_days` | 30 | **notes older than this are deleted**; 0 keeps them all (see [Notes](#notes)) |
-| `handoff_dir` | `~/.claude/handoffs` | where notes go (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
-| `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), per-session markers, `sessions/` and `index.jsonl` |
+| `prune_days` | 30 | **notes in `handoff_dir` older than this are deleted**; 0 keeps them all. Session folders are never pruned |
+| `handoff_dir` | `~/.claude/handoffs` | where notes up to 0.1.7 are (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
+| `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), `sessions/` and `index.jsonl` |
 | `log_max_kb` | 1024 | `meter.jsonl` is renamed to `meter.jsonl.1` past this size; 0 never rotates |
 | `prices` | see [prices.py](src/context_handoff/prices.py) | `{"model-prefix": [input, output, cache_read]}` per million tokens |
+
+Each message is shown to you only (`systemMessage`); none goes into Claude's
+context, and none asks Claude to reply in a certain way. `auto_handoff` and
+`refresh_k` from 0.1.7 are gone: the model is no longer asked to write notes,
+and those keys are ignored. The old `asked-<session>` files in `state_dir` are
+no longer read and can be deleted.
 
 Example `~/.claude/context-handoff.json`:
 
@@ -303,8 +323,9 @@ continues from it.
 
 ### How big should a Claude Code session get?
 
-The defaults warn at 150K tokens of context, $0.50 for one turn or $20 for a
-session, and block at 400K or $3 for one turn. Change them in
+The defaults show one message at 150K and 250K tokens of context, $0.50 for
+one turn or $20 for a session, and block nothing. Set `autoCompactWindow`
+(minimum 100,000) to make Claude Code compact at the size you want. Change them in
 `~/.claude/context-handoff.json`; see [Settings](#settings).
 
 ### Does it work in VS Code and the desktop app?
@@ -313,9 +334,11 @@ Yes. Installed at user scope, the plugin's hooks run in every Claude Code
 client that reads `~/.claude`: the terminal, the VS Code extension and the
 desktop app.
 
-The VS Code extension does not show a hook's message line, so each notice
-("resumed from …", the meter's warnings) is also handed to Claude, which
-repeats it at the start of its reply. In the terminal you may see it twice.
+The VS Code extension may not show a hook's message line (`systemMessage`).
+Up to 0.1.7 each notice was also handed to Claude to repeat at the start of its
+reply; that made every reply open with a banner, so it is gone. In VS Code the
+meter's few messages may therefore be invisible: use the statusline, or
+`context-handoff check`.
 
 ### Does it work on a Claude subscription?
 

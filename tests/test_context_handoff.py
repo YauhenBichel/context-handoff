@@ -46,8 +46,15 @@ class Base(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))
         self.cfg.notes.mkdir()
+        # Hooks run through main() read the config from HOME: never let a test write to the real one.
+        self.home = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.dir / "home")
 
     def tearDown(self):
+        if self.home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.home
         self.tmp.cleanup()
 
     def transcript(self, *records, name="t.jsonl"):

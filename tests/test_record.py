@@ -262,6 +262,10 @@ class Hooks(RecordBase):
         self.assertLess(len(out), 10_000)
         self.assertTrue(note.is_file())
 
+    def test_note_is_written_without_a_cwd_or_transcript(self):
+        out = compact.run({"session_id": "s1"}, self.cfg)
+        self.assertIn(str(self.store.path("s1", record.NOTE_MD)), out)
+
     def test_manual_compact_keeps_the_owners_instructions(self):
         self.precompact(trigger="manual", custom_instructions="keep the API list")
         self.assertIn("keep the API list", self.store.path("s1", record.NOTE_MD).read_text())

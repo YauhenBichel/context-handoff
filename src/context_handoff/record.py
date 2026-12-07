@@ -404,6 +404,7 @@ def write_note(cfg: Config, session: str, cwd: str, transcript: str, reason: str
     if stop.get("background_tasks"):
         extra.setdefault("stop_tasks", stop["background_tasks"])
     note = snapshot(store, session, meta, state, reason, extra, git)
+    store.dir(session).mkdir(parents=True, exist_ok=True, mode=0o700)
     write_private(store.path(session, NOTE_JSON), json.dumps(note, ensure_ascii=False, indent=1))
     path = store.path(session, NOTE_MD)
     write_private(path, render(note))

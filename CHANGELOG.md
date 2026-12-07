@@ -38,6 +38,13 @@ typed on disk. It lands in five pull requests.
   lists them. It replies nothing.
 - **`/handoff`** no longer dictates the reply (no "two lines", no "/clear, then go"). The note goes to
   `sessions/<id>/handoff-<time>.md`, a path the hook gives.
+- **`/clear` is lossless.** A new `SessionEnd` hook writes the session note on `clear`, `logout` and
+  `prompt_input_exit`, and on `clear` leaves a pending marker. `SessionStart(clear)` pairs the new session
+  with the old one by the Claude Code process id (nearest `claude` ancestor), then by the transcript's
+  `derived-from` record, then by the same anchor within 120 s, and adds the old note like after a
+  compaction. `initialUserMessage: "go"` is gone.
+- **New windows get a one-line pointer**, once, to an unfinished note of the same anchor or root within
+  `max_age_min`; never the full note. `SessionStart` now runs for every source.
 
 ## 0.1.7 — 2026-12-04
 

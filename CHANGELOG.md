@@ -14,6 +14,17 @@ typed on disk. It lands in five pull requests.
 - **Index** `~/.claude/context-handoff/index.jsonl`, append-only: one record per saved artefact with
   the session, its anchor and roots. A lookup by the git root of any folder the session touched finds it.
 - Notes in `~/.claude/handoffs/` are read as before.
+- **Deterministic note before every compaction.** `PreCompact` writes `sessions/<id>/note.md` and
+  `note.json` from the transcript, in Python: every user message since the previous compaction verbatim
+  (queued prompts too), `pr-link` pull requests, git roots and branches with a short read-only
+  `git status`, background tasks still running (id, output file), edited files, the last reply, and the
+  `/compact` instructions of a manual compaction. It reads the transcript incrementally from a saved
+  offset; the hook timeout is now 30 s. Its stdout keeps the handoff-shaped summary instructions and adds
+  the note's path.
+- **`PostCompact`** saves the model's `compact_summary` as `sessions/<id>/summary-<n>.md`.
+- **`SessionStart` after a compaction** adds at most ~8,000 characters of the note: open PRs, branches,
+  running tasks, then the user's messages newest first, verbatim, and the paths of the full note and the
+  prompt log. It falls back to the newest unused note in `~/.claude/handoffs/` when there is no recent one.
 
 ## 0.1.7 — 2026-12-04
 

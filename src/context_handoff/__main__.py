@@ -2,7 +2,8 @@
 
     context-handoff meter    UserPromptSubmit hook (reads hook JSON on stdin)
     context-handoff resume   SessionStart hook (reads hook JSON on stdin)
-    context-handoff precompact   PreCompact hook: prints compaction instructions
+    context-handoff precompact   PreCompact hook: writes the session note, prints compaction instructions
+    context-handoff postcompact  PostCompact hook: saves the compaction summary
     context-handoff report [days]
     context-handoff check <transcript.jsonl>   print what the meter sees
     context-handoff note-path [cwd]   print the path for a new handoff note
@@ -29,6 +30,7 @@ HOOKS = {
     "meter": meter_handler.run,
     "resume": resume_handler.run,
     "precompact": compact_handler.run,
+    "postcompact": compact_handler.post,
 }
 
 

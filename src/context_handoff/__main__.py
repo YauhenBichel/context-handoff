@@ -8,6 +8,7 @@
     context-handoff stop     Stop hook: keeps the background-task list for the next note
     context-handoff statusline   one status line: context, costs, when the note was saved
     context-handoff report [days]
+    context-handoff doctor [settings.json]   the effective auto-compact window per model (read-only)
     context-handoff check <transcript.jsonl>   print what the meter sees
     context-handoff note-path [cwd]   print the path for a new handoff note
 
@@ -22,8 +23,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
-from . import adapters, config, meter, notes, report, statusline
+from . import adapters, config, doctor, meter, notes, report, statusline
 from .adapters.base import Adapter
 from .handlers import compact as compact_handler
 from .handlers import end as end_handler
@@ -88,6 +90,12 @@ def _statusline(adapter: Adapter) -> int:
     return 0
 
 
+def _doctor(args: list[str]) -> int:
+    path = Path(args[0]) if args else doctor.default_settings_path()
+    print(doctor.render(path, dict(os.environ), config.load()))
+    return 0
+
+
 def _usage() -> int:
     print(__doc__.strip())
     return 2
@@ -109,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         return _report(args, adapter)
     if cmd == "check" and args:
         return _check(args, adapter)
+    if cmd == "doctor":
+        return _doctor(args)
     if cmd == "statusline":
         return _statusline(adapter)
     if cmd == "note-path":

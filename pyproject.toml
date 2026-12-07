@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "context-handoff"
 dynamic = ["version"]
-description = "Keep Claude Code sessions cheap: meter cost, write a handoff note, resume after /clear"
+description = "Keep Claude Code sessions cheap and lossless: verbatim session notes around auto-compaction and /clear"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

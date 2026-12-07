@@ -28,8 +28,13 @@ jobs:
           for f in .claude-plugin/plugin.json .claude-plugin/marketplace.json hooks/hooks.json; do
             python -m json.tool "$f" > /dev/null
           done
-      - name: Hook runs from the plugin entry point
-        run: echo '{}' | python3 bin/context-handoff meter
+      - name: Hooks and commands run from the plugin entry point
+        run: |
+          for hook in meter precompact postcompact stop end resume; do
+            echo '{}' | python3 bin/context-handoff "$hook"
+          done
+          echo '{}' | python3 bin/context-handoff statusline
+          python3 bin/context-handoff doctor /nonexistent/settings.json
 
   package:
     runs-on: ubuntu-latest

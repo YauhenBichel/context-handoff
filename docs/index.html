@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>context-handoff: keep Claude Code sessions small and cheap</title>
-<meta name="description" content="A Claude Code plugin that shows what each turn costs, writes a handoff note when a session grows too big, and resumes from it after /clear. Python standard library only, MIT.">
+<meta name="description" content="A Claude Code plugin that shows what each turn costs, writes a verbatim session note before every auto-compaction and /clear, and puts it back after. Python standard library only, MIT.">
 <link rel="canonical" href="https://yauhenbichel.github.io/context-handoff/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="context-handoff: keep Claude Code sessions small and cheap">
-<meta property="og:description" content="See what each Claude Code turn costs. Past a size or cost limit, Claude writes a handoff note; after /clear, a fresh session continues from it.">
+<meta property="og:description" content="See what each Claude Code turn costs. Auto-compaction becomes a lossless handoff: a verbatim session note before, and back into the context after.">
 <meta property="og:url" content="https://yauhenbichel.github.io/context-handoff/">
 <meta property="og:image" content="https://yauhenbichel.github.io/context-handoff/demo.gif">
 <meta name="twitter:card" content="summary_large_image">
@@ -17,7 +17,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "context-handoff",
-  "description": "A Claude Code plugin that shows what each turn costs, writes a handoff note when a session grows too big, and resumes from it after /clear.",
+  "description": "A Claude Code plugin that shows what each turn costs, writes a verbatim session note before every auto-compaction and /clear, and puts it back after.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux",
   "license": "https://opensource.org/licenses/MIT",
@@ -44,7 +44,7 @@
 <body>
 <main>
 <h1>context-handoff</h1>
-<p class="lead">A Claude Code plugin that keeps long sessions from getting expensive: it shows what each turn costs, writes a handoff note when the session grows, and resumes from it after <code>/clear</code>.</p>
+<p class="lead">A Claude Code plugin that keeps long sessions from getting expensive: it shows what each turn costs, writes a verbatim session note before every auto-compaction and <code>/clear</code>, and puts it back after.</p>
 
 <pre><code>/plugin marketplace add YauhenBichel/context-handoff
 /plugin install context-handoff@context-handoff</code></pre>
@@ -58,7 +58,7 @@
 <ul>
   <li><strong>Meter</strong>: before each prompt, the context size, the last turn's cost, the session's cost and what a cold turn would cost.</li>
   <li><strong>Handoff</strong>: past a warn limit (150K context, $0.50 a turn or $20 a session), Claude writes a short handoff note when the current task is done. Past a block limit (400K or $3 a turn), the prompt is held until you type <code>handoff</code> or add <code>#override</code>.</li>
-  <li><strong>Resume</strong>: after <code>/clear</code>, the newest unused note for the project is loaded, so you type <code>go</code> and a fresh session continues.</li>
+  <li><strong>Resume</strong>: after a compaction or <code>/clear</code>, the session note goes back into the context. No <code>go</code> to type.</li>
 </ul>
 
 <h2>See your own costs first</h2>
@@ -67,9 +67,9 @@ context-handoff report 14</code></pre>
 
 <h2>FAQ</h2>
 <h3>How do I reduce Claude Code costs?</h3>
-<p>Keep sessions small. Most of the cost of a long session is re-reading its own context. Finish a task, write a handoff note, run <code>/clear</code>, and continue in a fresh session.</p>
+<p>Keep sessions small. Most of the cost of a long session is re-reading its own context. Let auto-compaction keep it small; this plugin makes it lossless on disk.</p>
 <h3>How do I continue a Claude Code session after /clear?</h3>
-<p>Write a handoff note before <code>/clear</code>. With this plugin, the note is loaded into the new session automatically; type <code>go</code>.</p>
+<p>Just type your next prompt. With this plugin, the old session's note is written at <code>/clear</code> and loaded into the new session automatically.</p>
 <h3>Does it work in VS Code and the desktop app?</h3>
 <p>Yes. Installed at user scope, its hooks run in the terminal, the VS Code extension and the desktop app.</p>
 <h3>Does it send my data anywhere?</h3>

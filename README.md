@@ -4,9 +4,10 @@
 [![release](https://img.shields.io/github/v/release/YauhenBichel/context-handoff)](https://github.com/YauhenBichel/context-handoff/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Claude Code plugin that keeps long sessions from getting expensive: it shows
-what each turn costs, writes a handoff note when the session grows, and resumes
-from it after `/clear`.
+A Claude Code plugin that keeps long sessions cheap and loses nothing: built-in
+auto-compaction is the handoff, and the plugin writes a verbatim session note
+before every compaction (and every `/clear`), puts it back after, keeps a log of
+every prompt you typed, and meters cost quietly.
 
 ```
 /plugin marketplace add YauhenBichel/context-handoff
@@ -19,7 +20,7 @@ Python 3.10+ as `python3`, nothing else. Details in [Install](#install).
 
 *Real sessions, project names changed: about $1,070 in 14 days at API list
 prices, 24 of 34 sessions past 150K context, and one session, open for weeks,
-past the 400K block limit.*
+past 400K.*
 
 Every Claude Code turn re-sends the whole conversation. While the prompt cache
 is warm that re-read is cheap; after a pause the whole context is written to
@@ -27,16 +28,20 @@ the cache again at up to 2× the input price. A 400K-token session on Claude
 Opus 5.5 pays about $3.20 for one such cold turn, before Claude writes a word.
 Long sessions also get slower and lose focus.
 
-context-handoff watches what each turn costs. When a session gets too big or
-too expensive, Claude writes a short handoff note at the end of the current
-task. You run `/clear`, type `go`, and a fresh, small session continues from
-the note.
+Since 0.2.0 the cheap path needs no typing. Set Claude Code's
+`autoCompactWindow` (for example 150000; `context-handoff doctor` shows what is
+really in effect per model) and auto-compaction shrinks the session when it
+grows. Before it does, context-handoff writes the session note from the
+transcript, in Python: every message you typed since the last compaction,
+verbatim, the open pull requests and branches, the background tasks still
+running, the files edited. After it, the newest part of that note goes back
+into the context. No `/clear`, no `go`, and no banner on every reply.
 
-What you see above a prompt once a session is past the warn limit:
+What you see, once, when a session first passes 150K:
 
 ```
-[context-handoff] 182K context, last turn $0.61, session $14.20, a cold turn would cost $1.46
-(claude-opus-5-5 prices). Claude will write a handoff note after this task; then /clear and type go.
+[context-handoff] context 182K >= 150K. 182K context, last turn $0.61, session $14.20, a cold turn
+would cost $1.46 (claude-opus-5-5 prices).
 ```
 
 ## When to use it, and when not
@@ -131,6 +136,9 @@ claude plugin uninstall context-handoff@context-handoff
   yourself (or `context-handoff statusline` from the PyPI package). If you
   already have a statusLine command, put it in `statusline_command` and both
   lines are shown. The plugin never edits your settings.
+- **Check the auto-compact window**: `python3 bin/context-handoff doctor`
+  prints the effective window per model and where it comes from (environment,
+  `modelSettings`, top level). It only reads; change settings by hand.
 - **Check a session**: `python3 bin/context-handoff check <transcript.jsonl>`.
 - **Report** of the last N days (default 7):
   `python3 bin/context-handoff report 14`.
@@ -190,9 +198,12 @@ written by the `UserPromptSubmit` hook before anything else, so a prompt is on
 disk even if the rest of the hook fails. Reports from background tasks are
 logged too, as `"kind": "task"`. See [Privacy](#privacy) for what that means.
 
-## Notes
+## Notes from 0.1.x
 
-A note's path is computed by the plugin, never by Claude:
+Up to 0.1.7, notes were written by Claude into `~/.claude/handoffs/`. They are
+still read: after `/clear` or a compaction with no session note, the newest
+unused one for the working directory is loaded. A note's path there is computed
+by the plugin, never by Claude:
 
 ```
 ~/.claude/handoffs/<project>-<cwd8>-<YYYYMMDD-HHMMSS>-<sid6>.md
@@ -327,10 +338,10 @@ your shell history:
 ### How do I reduce Claude Code costs?
 
 Keep sessions small. Most of the cost of a long session is re-reading its own
-context: every turn re-sends the whole conversation. Finish a task, write a
-handoff note, run `/clear`, and continue in a fresh session. context-handoff
-tells you when to do it and writes the note for you. Run
-`context-handoff report 14` to see where your own cost goes.
+context: every turn re-sends the whole conversation. Let auto-compaction keep
+it small (set `autoCompactWindow`; check it with `context-handoff doctor`), or
+type `/compact` at a natural break. context-handoff makes that lossless on disk.
+Run `context-handoff report 14` to see where your own cost goes.
 
 ### Why does Claude Code get expensive after a pause?
 

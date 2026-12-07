@@ -1,12 +1,18 @@
 {
   "name": "context-handoff",
-  "version": "0.1.7",
-  "description": "Keep Claude Code sessions small: meter context, write a handoff note automatically when it grows, and resume from it after /clear.",
+  "version": "0.2.0",
+  "description": "Make auto-compaction a lossless handoff: log every prompt, write a verbatim session note before each compaction and /clear, put it back after, and meter cost quietly.",
   "author": {
     "name": "Yauhen Bichel"
   },
   "homepage": "https://github.com/YauhenBichel/context-handoff",
   "repository": "https://github.com/YauhenBichel/context-handoff",
   "license": "MIT",
-  "keywords": ["context", "tokens", "cost", "handoff", "hooks"]
+  "keywords": [
+    "context",
+    "tokens",
+    "cost",
+    "handoff",
+    "hooks"
+  ]
 }

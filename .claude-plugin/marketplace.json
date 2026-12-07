@@ -1,14 +1,14 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "context-handoff",
-  "description": "Keep Claude Code sessions small with automatic handoff notes",
+  "description": "Keep Claude Code sessions small and lossless with auto-compaction and verbatim session notes",
   "owner": {
     "name": "Yauhen Bichel"
   },
   "plugins": [
     {
       "name": "context-handoff",
-      "description": "Meter context, write a handoff note automatically when it grows, and resume from it after /clear.",
+      "description": "Log every prompt, write a verbatim session note before each compaction and /clear, put it back after, and meter cost quietly.",
       "source": "./",
       "category": "productivity"
     }

@@ -212,28 +212,39 @@ config file.
 
 ## Hands-free: auto-compact
 
-A plugin cannot run `/clear`, and Claude Code (2.1.263) does not start a
-cleared session by itself, so the `/clear` flow needs you to type `go`.
-Automatic compaction is different: when it fires, the session continues by
-itself. context-handoff hooks into it:
+A plugin cannot run `/clear` or `/compact`. Automatic compaction needs neither:
+when it fires, the session continues by itself. context-handoff makes it lose
+nothing on disk:
 
-- **`PreCompact`**: the compaction summary is written with the handoff note's
-  sections (goal, state, decisions, open items and next steps, where things
-  are, gotchas).
-- **`SessionStart` after a compaction**: the newest unused handoff note, if
-  Claude wrote one, is added next to the summary. It stays unused, so a later
-  `/clear` still loads it.
+- **`PreCompact`** writes the session note, `sessions/<id>/note.md` (and
+  `note.json`), from the transcript, in Python, not by the model. It holds
+  every message you typed since the previous compaction, verbatim (prompts
+  queued while Claude was busy too), the pull requests the session linked, the
+  git roots and branches it worked in with a short `git status`, the background
+  tasks still running (their ids and output files), the files it edited, and
+  the model's last reply. For a manual `/compact`, your instructions too. Then
+  it shapes the compaction summary like a handoff note (goal, state, decisions,
+  open items and next steps, where things are, gotchas) and tells the model
+  where the verbatim record is.
+- **`PostCompact`** saves the summary the model wrote as
+  `sessions/<id>/summary-<n>.md`.
+- **`SessionStart` after a compaction** adds about 8,000 characters of the note
+  to the new context, inside `<handoff-note>` tags: the open pull requests,
+  branches and running background tasks first, then your messages, newest
+  first, verbatim, with the paths of the full note and of the prompt log. A
+  message too long for what is left is cut and says so. Without a recent note
+  (an older Claude Code, a failed write), the newest unused note from
+  `~/.claude/handoffs/` is added instead, as before.
 
-Claude Code compacts only near the full context window. To compact at the
-warn limit instead, set the window in `~/.claude/settings.json`:
+The transcript is read from where the last note stopped, so a long session
+stays fast; the hook's timeout is 30 s. On any error PreCompact still prints
+the summary instructions and never blocks the compaction.
 
-```json
-{ "autoCompactWindow": 150000 }
-```
-
-or `export CLAUDE_CODE_AUTO_COMPACT_WINDOW=150000`. A compaction summary is
-lossier than a note Claude writes on purpose, so `/clear` with a note is still
-the cheaper, sharper way when you are at the keyboard.
+Claude Code compacts only near the full context window. To compact earlier,
+set the window, for example `{ "autoCompactWindow": 150000 }` in
+`~/.claude/settings.json`, or `export CLAUDE_CODE_AUTO_COMPACT_WINDOW=150000`.
+A per-model `autoCompactWindow` under `modelSettings` wins over the top-level
+one, so check both. The plugin never changes your settings.
 
 ## Limits
 

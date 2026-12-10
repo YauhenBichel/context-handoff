@@ -34,6 +34,7 @@ class ClearBase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name).resolve()
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))
+        self.cfg.recall_fresh = False  # these tests are about the pointer and /clear; test_recall.py covers it
         self.cfg.notes.mkdir()
         self.store = sessions.SessionStore.from_config(self.cfg)
         self.a = self.repo("repo-a")

@@ -44,6 +44,14 @@ What you see, once, when a session first passes 150K:
 would cost $1.46 (claude-opus-5-5 prices).
 ```
 
+## What changed in 0.3.0
+
+- **A fresh session knows what was left open.** A new window (`startup`) in a
+  repository gets the open items of the last two sessions there: linked pull
+  requests, branches, background tasks, and the "Open items and next steps" of
+  their last compaction summary. At most 2,000 characters, fenced as data,
+  never a verbatim prompt. See [`/clear` and new windows](#clear-and-new-windows).
+
 ## What changed in 0.2.0
 
 - **Python writes the note, not Claude.** It is built from the transcript
@@ -92,6 +100,8 @@ lossless on disk, and otherwise stays out of the way.
 5. **Back into the context** (`SessionStart` after a compaction): about 8,000
    characters of the note, newest messages first, with the paths of the full
    files. You do nothing; the session simply continues.
+   In a **new window** it adds at most 2,000 characters of what the last
+   sessions in the same repository left open (0.3.0).
 6. **Stop snapshot** (`Stop`). Claude Code's own list of background tasks is
    kept for the next note. It replies nothing and costs nothing.
 7. **Statusline** (optional): `context-handoff statusline` shows
@@ -183,6 +193,10 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 | `prune_days` | 30 | **notes in `handoff_dir` older than this are deleted**; 0 keeps them all. Session folders are never pruned |
 | `handoff_dir` | `~/.claude/handoffs` | where notes up to 0.1.7 are (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
 | `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), `sessions/` and `index.jsonl` |
+| `recall_fresh` | true | a new window (`startup`) gets the open items of recent sessions in its git root; false turns it off |
+| `recall_sessions` | 2 | how many earlier sessions, newest first |
+| `recall_days` | 14 | only sessions whose note is younger than this; 0 means any age |
+| `recall_chars` | 2000 | hard cap on what the recall adds to the context, preamble included |
 | `log_max_kb` | 1024 | `meter.jsonl` is renamed to `meter.jsonl.1` past this size; 0 never rotates |
 | `prices` | see [prices.py](src/context_handoff/prices.py) | `{"model-prefix": [input, output, cache_read]}` per million tokens |
 
@@ -313,6 +327,30 @@ one, so check both. The plugin never changes your settings.
   to an unfinished note of the same repository written within `max_age_min`:
   `Unfinished session for <anchor> from 3 h ago: <note path>; 2 background
   task(s) were running.` It never loads a full note into an unrelated task.
+- **A fresh window** (`startup` only, not `resume`, `/clear` or a compaction)
+  also gets, since 0.3.0, what the last `recall_sessions` sessions of the same
+  git root left open, newest first, within `recall_days`: the pull requests
+  they linked, their branches, the background tasks running when their note
+  was saved, and the "Open items and next steps" (or "Pending tasks") part of
+  their newest compaction summary. It is fenced as data, cut by whole lines to
+  `recall_chars` (2,000) characters, and leaves out the verbatim prompts, the
+  last reply, `git status`, edited files and anything that looks like a
+  credential. Outside a git repository, or when nothing is open, it adds
+  nothing. For example:
+
+  ```
+  <handoff-note>
+  Session 3f9c2a1e, note saved 5 h ago (session end (prompt_input_exit)):
+  Pull requests linked:
+  - acme/exporter#42 https://github.com/acme/exporter/pull/42
+  Branches:
+  - /Users/you/src/exporter on feat/csv-columns
+  Open items and next steps (from its last compaction summary):
+  - Run the exporter tests on CI, then mark the PR ready
+  - Ask before deleting the old bucket
+  Full note: ~/.claude/context-handoff/sessions/3f9c2a1e-.../note.md
+  </handoff-note>
+  ```
 
 Background tasks keep running through a compaction. Whether they survive
 `/clear` is not documented, so prefer `/compact` while tasks run; the note lists
@@ -346,7 +384,9 @@ it*: a token, a password, a customer record. That is the point of the log
 your shell history:
 
 - it stays on your machine, mode 0600 in a 0700 folder, and is never sent
-  anywhere by the plugin; it is only ever shown again to the same session;
+  anywhere by the plugin; it is only ever shown again to the same session (the
+  0.3.0 recall for a new window never includes a prompt, and drops a summary
+  line that quotes one);
 - it is not pruned (Claude Code's own `cleanupPeriodDays` does not touch it);
 - if you pasted a secret, rotate the secret, then delete the line or the
   session's folder by hand: `rm -r ~/.claude/context-handoff/sessions/<id>`;

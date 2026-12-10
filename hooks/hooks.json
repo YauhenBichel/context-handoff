@@ -1,5 +1,5 @@
 {
-  "description": "Log every prompt, write a verbatim session note before each compaction and when a session ends, put it back after compaction or /clear, point a new window to an unfinished note, and meter cost quietly",
+  "description": "Log every prompt, write a verbatim session note before each compaction and when a session ends, put it back after compaction or /clear, point a new window to an unfinished note and recall what recent sessions in its repository left open, and meter cost quietly",
   "hooks": {
     "UserPromptSubmit": [
       {

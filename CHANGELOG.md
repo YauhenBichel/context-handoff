@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-12-10
+
+- **Open items in a fresh session.** `SessionStart` with source `startup` adds what the last sessions in the
+  same git root left open: from each session's `note.json` the linked pull requests, branches and background
+  tasks running when the note was saved, and from its newest `summary-<n>.md` only the "Open items and next
+  steps" (or "Pending tasks") section. Newest session first, fenced as data with its own preamble, cut by
+  whole lines to `recall_chars`, preamble and fence included. The existing pointer line stays.
+- Never included: the verbatim prompts, the last reply, `git status`, edited files, transcripts, and summary
+  lines that quote a prompt or look like a credential. `resume`, `/clear` and compactions get no recall.
+- Never fails the hook: no git root, no notes, a missing or corrupt note, index or summary, or any error
+  means no recall and the session starts as before.
+- New settings: `recall_fresh` (true), `recall_sessions` (2), `recall_days` (14), `recall_chars` (2000).
+
 ## 0.2.0 — 2026-12-07
 
 Version 2 makes built-in auto-compaction the only automatic handoff and keeps everything the owner

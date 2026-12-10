@@ -49,6 +49,11 @@ class Config:
     max_age_min: int = 4320  # notes older than this are not resumed
     prune_days: int = 30  # notes older than this are deleted; 0 keeps them all
     log_max_kb: int = 1024  # meter.jsonl is rotated past this size; 0 never rotates
+    # A fresh session (SessionStart "startup") gets the open items of recent sessions in its git root.
+    recall_fresh: bool = True  # false turns the recall off
+    recall_sessions: int = 2  # how many earlier sessions, newest first
+    recall_days: int = 14  # only sessions whose note is younger than this; 0 means any age
+    recall_chars: int = 2000  # hard cap on everything the recall adds to the context
     handoff_dir: str = ""
     state_dir: str = ""
     prices: dict = field(default_factory=lambda: dict(DEFAULT_PRICES))

@@ -1,6 +1,6 @@
 {
   "name": "context-handoff",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Make auto-compaction a lossless handoff: log every prompt, write a verbatim session note before each compaction and /clear, put it back after, and meter cost quietly.",
   "author": {
     "name": "Yauhen Bichel"

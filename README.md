@@ -44,6 +44,24 @@ What you see, once, when a session first passes 150K:
 would cost $1.46 (claude-opus-5-5 prices).
 ```
 
+## What changed in 0.4.0
+
+- **A shorter resume note.** After a compaction or `/clear`, the note put back
+  into the context shows the newest 5 owner messages verbatim (the newest
+  longer one is kept as the task in progress when the rest are one-word
+  replies), only the **open** pull requests with their CI state (looked up with
+  `gh`, cached for 5 minutes, skipped when offline), and only the branches you
+  edited. Scratch folders (`/tmp`, Claude scratchpads, `~/.claude/handoffs`)
+  and detached `HEAD`s are left out. One line says what was hidden, for
+  example `4 open pull requests (136 merged hidden)`. The full note on disk
+  still has everything.
+- **"Where we are"**: Task, next step and what you still owe, from the local
+  model when you set `digest_url`, else from simple rules. The model is never
+  called in a per-prompt hook; see [Where we are](#where-we-are).
+- On a made-up session with 140 linked pull requests (4 open), 6 scratch
+  folders and 29 short messages, the resume note went from 3,459 to 1,847
+  characters.
+
 ## What changed in 0.3.0
 
 - **A fresh session knows what was left open.** A new window (`startup`) in a
@@ -193,10 +211,17 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 | `prune_days` | 30 | **notes in `handoff_dir` older than this are deleted**; 0 keeps them all. Session folders are never pruned |
 | `handoff_dir` | `~/.claude/handoffs` | where notes up to 0.1.7 are (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
 | `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), `sessions/` and `index.jsonl` |
-| `recall_fresh` | true | a new window (`startup`) gets the open items of recent sessions in its git root; false turns it off |
+| `recall_fresh` | true | a new window (`startup`) gets the open items of recent sessions in its git root; false (`CONTEXT_HANDOFF_RECALL_FRESH=false`) turns it off |
 | `recall_sessions` | 2 | how many earlier sessions, newest first |
 | `recall_days` | 14 | only sessions whose note is younger than this; 0 means any age |
 | `recall_chars` | 2000 | hard cap on what the recall adds to the context, preamble included |
+| `inject_messages` | 5 | owner messages the resume note shows verbatim, newest first; 0 shows none |
+| `pr_state` | true | look up linked pull requests with `gh` and list only open ones; false lists them all, unlooked-up |
+| `scratch_dirs` | "" | more throwaway folders, comma-separated, never listed as branches |
+| `digest_url` | "" (off) | OpenAI-compatible chat URL for the "where we are" lines, e.g. `http://127.0.0.1:11500/v1/chat/completions` |
+| `digest_model` | `llm-harness/local` | the model name sent to `digest_url` |
+| `digest_timeout_s` | 10 | the one live try at a compaction or session end; the cache is used first |
+| `digest_every_min` | 15 | the Stop hook refreshes the cache in the background at most this often |
 | `log_max_kb` | 1024 | `meter.jsonl` is renamed to `meter.jsonl.1` past this size; 0 never rotates |
 | `prices` | see [prices.py](src/context_handoff/prices.py) | `{"model-prefix": [input, output, cache_read]}` per million tokens |
 
@@ -309,6 +334,36 @@ set the window, for example `{ "autoCompactWindow": 150000 }` in
 `~/.claude/settings.json`, or `export CLAUDE_CODE_AUTO_COMPACT_WINDOW=150000`.
 A per-model `autoCompactWindow` under `modelSettings` wins over the top-level
 one, so check both. The plugin never changes your settings.
+
+## Where we are
+
+The resume note starts with a few lines such as:
+
+```
+Where we are (local model):
+Task: move the exporter to the new queue
+Next: fix the retry test, then mark acme/exporter#140 ready
+Owed by owner: whether to fix the retry test first
+```
+
+The source in brackets is `local model`, `local model, 3 messages ago` (a
+cached answer that is a little behind) or `rules` (the newest longer owner
+message is the task, and the last reply's closing question is what you owe).
+
+The model is off until you set `digest_url`. It is never called from
+`UserPromptSubmit`, `SessionStart` or other 10-second hooks:
+
+- the **Stop** hook starts `context-handoff digest <session>` in the
+  background, at most every `digest_every_min` minutes and only when you typed
+  something new; it caches the answer as `digest.json` in the session folder;
+- **PreCompact** and **SessionEnd** use that cache when it covers the current
+  messages, else try the model once for `digest_timeout_s`, else fall back to
+  the rules. A `[busy]` or other `[kind]` answer counts as no answer.
+
+What it sends: the last 8 owner messages, the open pull requests, branch names,
+running tasks and the end of the last reply, with every line that looks like a
+credential removed first. Point it only at a model you trust with your prompts,
+such as one on your own machine.
 
 ## `/clear` and new windows
 

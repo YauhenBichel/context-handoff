@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from context_handoff import config, pairing, recall, record, sessions
+from context_handoff import config, judge, pairing, recall, record, sessions
 from context_handoff.handlers import compact, end, resume
 
 PROMPT = "please rewrite the billing exporter so the nightly job keeps the old CSV columns"
@@ -38,6 +38,10 @@ def stamp(hours_ago=0.0):
 
 class RecallBase(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(setattr, judge, "TEMP_DIRS", judge.TEMP_DIRS)
+        judge.TEMP_DIRS = ()  # these tests' repos live in temp dirs (under /tmp on Linux)
+        self.addCleanup(setattr, judge, "GH_RUNNER", judge.GH_RUNNER)
+        judge.GH_RUNNER = lambda repo, timeout: None  # never the real gh: offline
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name).resolve()
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))
@@ -137,6 +141,17 @@ class FreshSession(RecallBase):
         self.assertIn("Unfinished session", out["systemMessage"])  # the pointer line stays
         self.assertIn("open items of 1 earlier session(s)", out["systemMessage"])
         self.assertLessEqual(len(ctx) - ctx.index(resume.RECALL_PREAMBLE), 2000)
+
+
+class OpenPullRequests(RecallBase):
+    def test_a_new_note_recalls_only_its_open_prs(self):
+        merged = [{"repo": "acme/app", "number": n, "url": f"https://example.test/pr/{n}", "state": "MERGED"}
+                  for n in range(1, 30)]
+        still = {"repo": "acme/app", "number": 31, "url": "https://example.test/pr/31", "state": "OPEN"}
+        self.session("s1", prs=merged + [still], prs_open=[still], summary=SUMMARY)
+        ctx = self.context(self.start())
+        self.assertIn("acme/app#31", ctx)
+        self.assertNotIn("acme/app#29", ctx)
 
 
 class OnlyFresh(RecallBase):

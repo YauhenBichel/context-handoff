@@ -143,7 +143,10 @@ def session_block(store: SessionStore, rec: dict, note: dict, now: float) -> lis
     def items(values) -> list:
         return values[-LIST_ITEMS:] if isinstance(values, list) else []
 
-    prs = [p for p in items(note.get("prs")) if isinstance(p, dict)]
+    if isinstance(note.get("prs_open"), list):  # 0.4.0 notes: merged and closed PRs are not open items
+        prs = [p for p in items(note["prs_open"]) if isinstance(p, dict)]
+    else:
+        prs = [p for p in items(note.get("prs")) if isinstance(p, dict)]
     branches = [b for b in items(note.get("branches")) if isinstance(b, list) and len(b) == 2]
     running = [t for t in items(note.get("running")) if isinstance(t, dict)]
     session = str(rec.get("session"))

@@ -6,6 +6,8 @@ Config file example (all keys optional):
       "warn_k": 150, "notify_k": 250,
       "warn_turn_usd": 0.50, "warn_session_usd": 20,
       "block_k": 0, "cold_block": false, "prune_days": 30,
+      "recall_fresh": false, "inject_messages": 5,
+      "digest_url": "http://127.0.0.1:11500/v1/chat/completions",
       "prices": {"claude-opus-5-5": [4.0, 20.0, 0.20]}
     }
 
@@ -54,6 +56,15 @@ class Config:
     recall_sessions: int = 2  # how many earlier sessions, newest first
     recall_days: int = 14  # only sessions whose note is younger than this; 0 means any age
     recall_chars: int = 2000  # hard cap on everything the recall adds to the context
+    # What the resume note after a compaction or /clear shows (0.4.0). The full note keeps everything.
+    inject_messages: int = 5  # the newest owner messages shown verbatim; 0 shows none
+    pr_state: bool = True  # look up linked PRs with `gh` (cached, with a timeout) and list only open ones
+    scratch_dirs: str = ""  # more throwaway folders, comma-separated, never listed as git roots
+    # The local model's "where we are" digest. Off while digest_url is empty; rules are used then.
+    digest_url: str = ""  # an OpenAI-compatible chat completions URL, e.g. llm-harness on 127.0.0.1:11500
+    digest_model: str = "llm-harness/local"
+    digest_timeout_s: int = 10  # the one live try in PreCompact / SessionEnd; the cache is used first
+    digest_every_min: int = 15  # the Stop hook refreshes the cache in the background at most this often
     handoff_dir: str = ""
     state_dir: str = ""
     prices: dict = field(default_factory=lambda: dict(DEFAULT_PRICES))

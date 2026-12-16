@@ -31,6 +31,8 @@ Write the summary as a handoff note that lets the session continue with no other
 - Where things are: exact branches, PR numbers, file paths, services, commands to re-check state.
 - Gotchas found in this session.
 Keep exact names, paths and numbers. Leave out code dumps and logs; point to files instead.
+Hard limit: about 8 KB (roughly 1,200 words). Drop finished and merged work first; keep what is still open.
+Do not copy the owner's messages or the PR and branch lists: the session note named below has them verbatim.
 Do not include secrets, keys, tokens or personal data."""
 
 

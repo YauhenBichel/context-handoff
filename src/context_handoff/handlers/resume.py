@@ -111,7 +111,7 @@ def session_note(adapter: Adapter, session: str, cfg: Config, what: str, preambl
         f"[context-handoff] {what}: {len(note['messages'])} message(s) verbatim, {running} background "
         f"task(s) running; full note {_plain(str(note.get('note')))}"
     )
-    context = f"{preamble}\n\n{fence(record.injection(note))}\nEnd of the session note."
+    context = f"{preamble}\n\n{fence(record.injection(note, messages_cap=cfg.inject_messages))}\nEnd of the session note."
     return adapter.notice(EVENT, line, context)
 
 

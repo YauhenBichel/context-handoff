@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from context_handoff import config, notes, pairing, record, sessions
+from context_handoff import config, judge, notes, pairing, record, sessions
 from context_handoff.handlers import end, resume
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +31,10 @@ def background(use_id, cwd, what):
 
 class ClearBase(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(setattr, judge, "TEMP_DIRS", judge.TEMP_DIRS)
+        judge.TEMP_DIRS = ()  # these tests' repos live in temp dirs (under /tmp on Linux)
+        self.addCleanup(setattr, judge, "GH_RUNNER", judge.GH_RUNNER)
+        judge.GH_RUNNER = lambda repo, timeout: None  # never the real gh: offline
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name).resolve()
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))

@@ -11,6 +11,8 @@
     context-handoff doctor [settings.json]   the effective auto-compact window per model (read-only)
     context-handoff check <transcript.jsonl>   print what the meter sees
     context-handoff note-path [cwd]   print the path for a new handoff note
+    context-handoff digest <session> [transcript]   refresh the local model's "where we are" (the Stop
+                 hook starts it in the background when digest_url is set)
 
 Options (before the command):
     --tool NAME   the agent tool whose session files are read (default: claude)
@@ -25,7 +27,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import adapters, config, doctor, meter, notes, report, statusline
+from . import adapters, config, digest, doctor, meter, notes, report, statusline
 from .adapters.base import Adapter
 from .handlers import compact as compact_handler
 from .handlers import end as end_handler
@@ -123,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
         return _statusline(adapter)
     if cmd == "note-path":
         return _note_path(args)
+    if cmd == "digest" and args:
+        try:
+            print(digest.background(config.load(), args[0], args[1] if len(args) > 1 else ""))
+        except Exception as exc:  # noqa: BLE001 - a background pass never shows a traceback
+            print(f"context-handoff: {exc}", file=sys.stderr)
+        return 0
     return _usage()
 
 

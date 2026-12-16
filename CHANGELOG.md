@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0 — 2026-12-16
+
+- **A shorter resume note.** The note put back after a compaction or `/clear` judges what is still in play
+  and says in one line what it hid, e.g. `4 open pull requests (136 merged hidden)` or
+  `2 branches in play (6 scratch, 1 detached, 1 only read hidden)`. The full `note.md` keeps everything.
+- **Branches**: scratch git roots (`/tmp`, `/private/tmp`, `/var/tmp`, Claude scratchpads, `~/.claude/handoffs`
+  and the new `scratch_dirs`) are never listed; detached `HEAD`s, folders that are gone and roots that were
+  only read are hidden; roots with edits come first.
+- **Pull requests**: linked PRs are looked up with `gh pr list` (at most 4 repositories, 6 s each and 12 s in
+  all, cached 5 minutes in `pr-state.json`). Only open ones are listed, with draft and CI state. Offline, an
+  older cache is used and marked `cached`; with no cache the 3 newest are shown as unknown. The "N earlier
+  ones" line is gone. `pr_state: false` turns the lookup off. The fresh-session recall lists only open PRs too.
+- **Owner messages**: the newest `inject_messages` (5) verbatim. When they are all short replies, the newest
+  longer message is kept as "the task in progress", and a short reply shows the end of the reply it answered.
+- **Where we are**: Task, Next, Owed by owner and Watch lines. With `digest_url` set (an OpenAI-compatible
+  endpoint such as llm-harness) they come from the local model, else from rules. The model is never called
+  in a per-prompt hook: `Stop` starts `context-handoff digest <session>` in the background at most every
+  `digest_every_min` minutes when new messages arrived, and caches the answer; `PreCompact` and `SessionEnd`
+  use the cache, else one try of `digest_timeout_s`, else a stale cache labelled as such, else the rules.
+  Lines that look like credentials are removed from what is sent and from the answer.
+- **Compaction instructions** ask for a hard limit of about 8 KB and not to copy the owner's messages or the
+  PR and branch lists, which the note has verbatim.
+- `recall_fresh: false` (or `CONTEXT_HANDOFF_RECALL_FRESH=false`) is documented as the off switch.
+- New settings: `inject_messages` (5), `pr_state` (true), `scratch_dirs` (""), `digest_url` ("", off),
+  `digest_model` (`llm-harness/local`), `digest_timeout_s` (10), `digest_every_min` (15).
+- Measured on a made-up session (140 linked PRs with 4 open, 6 scratch roots, 29 short messages): the
+  resume note went from 3,459 to 1,847 characters.
+
 ## 0.3.0 — 2026-12-10
 
 - **Open items in a fresh session.** `SessionStart` with source `startup` adds what the last sessions in the

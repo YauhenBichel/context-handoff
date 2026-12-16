@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from context_handoff import adapters, config, meter, notes, prices, report, sessions, state, usage  # noqa: E402
+from context_handoff import adapters, config, judge, meter, notes, prices, report, sessions, state, usage  # noqa: E402
 from context_handoff.adapters import claude  # noqa: E402
 from context_handoff.handlers import meter as meter_hook  # noqa: E402
 from context_handoff.handlers import resume  # noqa: E402
@@ -42,6 +42,10 @@ def iso(t):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(setattr, judge, "TEMP_DIRS", judge.TEMP_DIRS)
+        judge.TEMP_DIRS = ()  # these tests' repos live in temp dirs (under /tmp on Linux)
+        self.addCleanup(setattr, judge, "GH_RUNNER", judge.GH_RUNNER)
+        judge.GH_RUNNER = lambda repo, timeout: None  # never the real gh: offline
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))

@@ -19,7 +19,11 @@ and nothing is dropped. Older messages than the last compaction are in
 `prompts.jsonl` and in the transcript itself.
 
 `injection()` turns `note.json` into at most `INJECT_CHARS` characters for a
-SessionStart hook: the newest messages first, until the budget is used.
+SessionStart hook. Since 0.4.0 the note also holds the judgement of what matters
+now (`judge.py`, `digest.py`): open PRs with state and CI, the branches in play,
+a short "where we are", and the injection shows only those and the newest
+`inject_messages` owner messages, each with a line saying what was left out.
+The full note still lists everything.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import digest, judge
 from .config import Config
 from .sessions import (
     PROMPTS,
@@ -46,7 +51,8 @@ __all__ = ["epoch", "injection", "load_note", "render", "save_summary", "update"
 EXTRACT = "extract.json"
 NOTE_MD = "note.md"
 NOTE_JSON = "note.json"
-INJECT_CHARS = 8000
+INJECT_CHARS = 8000  # a safety cap; what is shown is decided by judge.py
+SECTION_ITEMS = 10  # a safety cap per list in the injection
 BACKGROUND_TOOLS = ("Agent", "Task", "Bash")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 GIT_TIMEOUT_S = 2
@@ -126,6 +132,8 @@ class Extractor:
             self._notification(text)
             return
         entry = {"ts": ts, "text": text}
+        if not judge.substantial(text) and self.s["last_reply"]:
+            entry["reply_to"] = judge.reply_context(self.s["last_reply"])  # "ok" alone says nothing
         if queued:
             entry["queued"] = True
         self.s["messages"].append(entry)
@@ -242,8 +250,9 @@ def _typed(text: str) -> str | None:
     return text
 
 
-def update(store: SessionStore, session: str, transcript: str) -> dict:
-    """The extract state with every complete transcript line read; saved for the next call."""
+def update(store: SessionStore, session: str, transcript: str, save: bool = True) -> dict:
+    """The extract state with every complete transcript line read; saved for the next call unless `save`
+    is false (the background digest reads without writing, so it never races a hook)."""
     path = store.path(session, EXTRACT)
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -279,10 +288,11 @@ def update(store: SessionStore, session: str, transcript: str) -> dict:
         if isinstance(rec, dict):
             ex.feed(rec)
     state["offset"] += end
-    try:
-        write_private(path, json.dumps(state, ensure_ascii=False))
-    except OSError:
-        pass
+    if save:
+        try:
+            write_private(path, json.dumps(state, ensure_ascii=False))
+        except OSError:
+            pass
     return state
 
 
@@ -304,9 +314,11 @@ def _git_status(root: str) -> list[str]:
 
 
 def snapshot(store: SessionStore, session: str, meta: dict, state: dict, reason: str,
-             extra: dict | None = None, git: bool = True) -> dict:
-    """What a note holds, as data: the part of the extract state a continuation needs."""
-    roots = list(meta.get("roots") or [])
+             extra: dict | None = None, git: bool = True, cfg: Config | None = None) -> dict:
+    """What a note holds, as data: the part of the extract state a continuation needs, and the judgement
+    of what of it matters now (open PRs, branches in play, what was hidden and why)."""
+    cfg = cfg or Config()
+    roots = [r for r in meta.get("roots") or [] if not judge.is_scratch(r, cfg)]
     status = {}
     if git:
         for root in roots[:MAX_GIT_ROOTS]:
@@ -315,14 +327,23 @@ def snapshot(store: SessionStore, session: str, meta: dict, state: dict, reason:
                 if lines:
                     status[root] = lines
     running = [dict(t, tool_use_id=k) for k, t in state["tasks"].items() if t.get("status") == "running"]
+    every_branch = [list(p) for p in state["branches"]]
+    branches, hidden_branches = judge.pick_branches(cfg, every_branch, state["edited"], status, git)
+    prs = list(state["prs"].values())
+    states = judge.pr_states(cfg, prs) if git and prs else {}
+    prs = [dict(p, **{k: v for k, v in states.get(str(p.get("url")), {}).items() if k in ("state", "ci")})
+           for p in prs]
+    prs_open, hidden_prs = judge.pick_prs(prs, states)
     return {
         "session": session, "anchor": meta.get("anchor", ""), "roots": roots, "ts": now_iso(),
         "reason": reason, "transcript": state.get("transcript", ""),
         "note": str(store.path(session, NOTE_MD)), "prompts": str(store.path(session, PROMPTS)),
         "folder": str(store.dir(session)),
-        "messages": list(state["messages"]), "prs": list(state["prs"].values()),
-        "branches": [list(p) for p in state["branches"]], "git_status": status,
+        "messages": list(state["messages"]), "prs": prs, "prs_open": prs_open,
+        "branches": branches, "branches_all": every_branch, "git_status": status,
+        "hidden": {"prs": hidden_prs, "branches": hidden_branches},
         "running": running, "edited": list(state["edited"]), "last_reply": state["last_reply"],
+        "compactions": int(state.get("compactions") or 0),
         **(extra or {}),
     }
 
@@ -346,7 +367,7 @@ def _task_line(t: dict) -> str:
 
 
 def _pr_line(p: dict) -> str:
-    return f"{p.get('repo')}#{p.get('number')} {p.get('url')}"
+    return judge.pr_text(p)
 
 
 def render(note: dict) -> str:
@@ -372,10 +393,13 @@ def render(note: dict) -> str:
     for i, m in enumerate(note["messages"], 1):
         out += [f"### {i}. {m.get('ts', '')}{' (queued while Claude was busy)' if m.get('queued') else ''}",
                 "", _fenced(m.get("text", "")), ""]
+    if note.get("digest", {}).get("text"):
+        out += [f"## Where we are ({note['digest'].get('source')})", "", note["digest"]["text"], ""]
     out += ["## Pull requests linked in this session", ""]
     out += [f"- {_pr_line(p)}" for p in note["prs"]] or ["(none)"]
     out += ["", "## Git roots and branches", ""]
-    out += [f"- `{root}` on `{branch}`" for root, branch in note["branches"]] or ["(none)"]
+    every = note.get("branches_all", note["branches"])
+    out += [f"- `{root}` on `{branch}`" for root, branch in every] or ["(none)"]
     for root, lines in note.get("git_status", {}).items():
         out += ["", f"`git status --porcelain -b` in `{root}`:", "", _fenced("\n".join(lines))]
     out += ["", "## Background tasks still running", ""]
@@ -398,12 +422,13 @@ def write_note(cfg: Config, session: str, cwd: str, transcript: str, reason: str
     store = SessionStore.from_config(cfg)
     meta = store.open(session, cwd, transcript)
     state = update(store, session, transcript or meta.get("transcript", ""))
-    add_roots(meta, state["roots"])
+    add_roots(meta, [r for r in state["roots"] if not judge.is_scratch(r, cfg)])
     extra = dict(extra or {})
     stop = meta.get("stop") or {}
     if stop.get("background_tasks"):
         extra.setdefault("stop_tasks", stop["background_tasks"])
-    note = snapshot(store, session, meta, state, reason, extra, git)
+    note = snapshot(store, session, meta, state, reason, extra, git, cfg)
+    note["digest"] = digest.for_note(cfg, store, session, note, live=git)
     store.dir(session).mkdir(parents=True, exist_ok=True, mode=0o700)
     write_private(store.path(session, NOTE_JSON), json.dumps(note, ensure_ascii=False, indent=1))
     path = store.path(session, NOTE_MD)
@@ -427,34 +452,61 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)] + "…"
 
 
-def injection(note: dict, budget: int = INJECT_CHARS) -> str:
-    """At most `budget` characters of `note` for a new context: lists first, then messages newest first."""
-    head = [
+def _sections(note: dict) -> list[tuple[str, list[str]]]:
+    """(title line, items) for the lists of a note; a 0.4.0 note says what it hid and why."""
+    if "prs_open" in note:
+        hidden = note.get("hidden") or {}
+        prs = note["prs_open"]
+        pr_title = judge.hidden_line("open pull requests", len(prs), hidden.get("prs") or {})
+        br_title = judge.hidden_line("branches in play", len(note.get("branches", [])),
+                                     hidden.get("branches") or {})
+        return [
+            (pr_title, [judge.pr_text(p) for p in prs]) if prs or hidden.get("prs") else ("", []),
+            (br_title, [f"{r} on {b}" for r, b in note.get("branches", [])]),
+            ("Background tasks still running", [_task_line(t) for t in note.get("running", [])]),
+        ]
+    return [  # a note written before 0.4.0
+        ("Pull requests linked in this session", [_pr_line(p) for p in note.get("prs", [])]),
+        ("Git roots and branches", [f"{r} on {b}" for r, b in note.get("branches", []) if b != "HEAD"]),
+        ("Background tasks still running", [_task_line(t) for t in note.get("running", [])]),
+    ]
+
+
+def _message_entry(m: dict) -> str:
+    head = f"[{m.get('ts', '')}]" + (" (the task in progress)" if m.get("task") else "")
+    if m.get("reply_to"):
+        head += f'\n(answering: "{m["reply_to"]}")'
+    return f"{head}\n{m.get('text', '')}"
+
+
+def injection(note: dict, budget: int = INJECT_CHARS, messages_cap: int = 5) -> str:
+    """At most `budget` characters of `note` for a new context: where we are, the open work, then the
+    newest `messages_cap` owner messages, verbatim."""
+    lines = [
         f"Session note for {note.get('anchor')} (session {note.get('session')}), saved {note.get('ts')} "
         f"({note.get('reason')}).",
         f"Full note: {note.get('note')}",
         f"Every prompt of this session, verbatim: {note.get('prompts')}",
         "Read those files when you need more than what is below.",
     ]
-    sections = [
-        ("Pull requests linked in this session", [_pr_line(p) for p in note.get("prs", [])]),
-        ("Git roots and branches", [f"{r} on {b}" for r, b in note.get("branches", [])]),
-        ("Background tasks still running", [_task_line(t) for t in note.get("running", [])]),
-    ]
-    lines = list(head)
-    for title, items in sections:
-        if items:
-            lines += ["", f"{title}:"] + [f"- {_clip(i, 300)}" for i in items[-20:]]
-            if len(items) > 20:
-                lines.append(f"- ... {len(items) - 20} earlier ones in the full note")
+    dig = note.get("digest") or {}
+    if dig.get("text"):
+        lines += ["", f"Where we are ({dig.get('source')}):", _clip(dig["text"], digest.MAX_CHARS)]
+    for title, items in _sections(note):
+        if not title or (not items and "(" not in title):
+            continue
+        lines += ["", f"{title}:"] + [f"- {_clip(i, 300)}" for i in items[:SECTION_ITEMS]]
+        if len(items) > SECTION_ITEMS:
+            lines.append(f"- ... {len(items) - SECTION_ITEMS} more in the full note")
     text = "\n".join(lines)
     messages = note.get("messages", [])
     if not messages:
         return _clip(text + "\n\nNo user messages since the previous compaction.", budget)
+    picked, why = judge.pick_messages(messages, messages_cap)
     shown: list[str] = []
-    left = budget - len(text) - 200  # room for the heading line below
-    for m in reversed(messages):
-        entry = f"[{m.get('ts', '')}]\n{m.get('text', '')}"
+    left = budget - len(text) - 300  # room for the heading line below
+    for m in picked:
+        entry = _message_entry(m)
         if len(entry) + 2 <= left:
             shown.append(entry)
             left -= len(entry) + 2
@@ -462,10 +514,9 @@ def injection(note: dict, budget: int = INJECT_CHARS) -> str:
         if left > 200:
             shown.append(_clip(entry, left - 60) + "\n[cut here; the full message is in the note]")
         break
-    heading = (
-        f"\n\nUser messages since the previous compaction, newest first, verbatim "
-        f"({len(shown)} of {len(messages)} shown):\n\n"
-    )
+    if len(shown) < len(picked):
+        why += f"; {len(shown)} fit the budget"
+    heading = f"\n\nUser messages since the previous compaction, verbatim: {why}.\n\n"
     return _clip(text + heading + "\n\n".join(shown), budget)
 
 

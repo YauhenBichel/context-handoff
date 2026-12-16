@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from context_handoff import config, notes, record, sessions
+from context_handoff import config, judge, notes, record, sessions
 from context_handoff.__main__ import main
 from context_handoff.handlers import compact, resume
 
@@ -47,6 +47,10 @@ def notification(use_id, task_id, status="completed"):
 
 class RecordBase(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(setattr, judge, "TEMP_DIRS", judge.TEMP_DIRS)
+        judge.TEMP_DIRS = ()  # these tests' repos live in temp dirs (under /tmp on Linux)
+        self.addCleanup(setattr, judge, "GH_RUNNER", judge.GH_RUNNER)
+        judge.GH_RUNNER = lambda repo, timeout: None  # never the real gh: offline
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name).resolve()
         self.cfg = config.Config(handoff_dir=str(self.dir / "notes"), state_dir=str(self.dir / "state"))
@@ -227,7 +231,9 @@ class Injection(RecordBase):
         self.assertLessEqual(len(text), record.INJECT_CHARS)
         self.assertLess(text.index("msg 29 "), text.index("msg 28 "))
         self.assertNotIn("msg 0 ", text)
-        self.assertIn("of 30 shown", text)
+        self.assertIn("5 of 30 owner messages", text)
+        self.assertIn("msg 25 ", text)
+        self.assertNotIn("msg 24 ", text)
         self.assertIn("/n/note.md", text)
         self.assertIn("/n/prompts.jsonl", text)
 

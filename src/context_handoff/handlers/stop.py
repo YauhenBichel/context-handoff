@@ -7,13 +7,16 @@ session ends) can list the tasks next to the ones read from the transcript,
 even when the compaction happens in the middle of a turn.
 
 It replies nothing: it costs no tokens, adds no context, and never makes the
-model continue.
+model continue. When `digest_url` is set and new owner messages arrived, it may
+start the background "where we are" pass (`digest.py`), detached, at most every
+`digest_every_min` minutes; the hook itself never waits for the model.
 """
 
 from __future__ import annotations
 
 import json
 
+from .. import digest
 from ..adapters.base import Adapter
 from ..config import Config
 from ..sessions import SessionStore, now_iso
@@ -42,4 +45,16 @@ def run(event: dict, cfg: Config, adapter: Adapter | None = None) -> None:
     meta = store.open(session, cwd)
     meta["stop"] = {"ts": now_iso(), "background_tasks": tasks, "last_assistant_message": reply}
     store.save_meta(session, meta)
+    _maybe_digest(cfg, store, session, meta, event)
     return None
+
+
+def _maybe_digest(cfg: Config, store: SessionStore, session: str, meta: dict, event: dict) -> None:
+    if not cfg.digest_url:
+        return
+    try:
+        if digest.due(cfg, store, session, digest.prompt_log_size(store, session)):
+            transcript = event.get("transcript_path") if isinstance(event.get("transcript_path"), str) else ""
+            digest.start_background(store, session, transcript or meta.get("transcript", ""))
+    except Exception:  # noqa: BLE001 - the digest is a convenience
+        pass

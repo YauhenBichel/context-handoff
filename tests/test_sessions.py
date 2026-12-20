@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from context_handoff import config, sessions  # noqa: E402
 from context_handoff.handlers import meter as meter_hook  # noqa: E402
+from context_handoff.handlers import resume  # noqa: E402
 
 
 class SessionsBase(unittest.TestCase):
@@ -183,6 +184,117 @@ class Index(SessionsBase):
         self.prompt(self.repo("q"))
         kinds = [json.loads(line)["kind"] for line in self.store.index_file.read_text().splitlines()]
         self.assertEqual(kinds, ["session", "session"])
+
+
+class Prune(SessionsBase):
+    DAY = 86400
+
+    def session_dir(self, session, age_days=0.0, files=("meta.json", "prompts.jsonl")):
+        """A session folder whose every entry was last changed `age_days` ago."""
+        path = self.store.dir(session)
+        path.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            (path / name).write_text("{}\n")
+        self.age(path, age_days)
+        return path
+
+    def age(self, path, days):
+        at = time.time() - days * self.DAY
+        for item in [*path.rglob("*"), path]:
+            os.utime(item, (at, at), follow_symlinks=False)
+
+    def test_deletes_only_folders_idle_longer_than_the_setting(self):
+        old = self.session_dir("old-1", 31)
+        hashed = self.session_dir("bad id/x", 40)  # an unsafe id gets an h-<hash> folder name
+        self.assertTrue(hashed.name.startswith("h-"))
+        fresh = self.session_dir("fresh-1", 29)
+        self.assertEqual(self.store.prune(30), 2)
+        self.assertFalse(old.exists() or hashed.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_one_fresh_file_keeps_the_folder(self):
+        path = self.session_dir("busy-1", 60)
+        (path / "prompts.jsonl").write_text("new\n")  # a prompt logged just now
+        self.assertEqual(self.store.prune(30), 0)
+        nested = self.session_dir("nested-1", 60)
+        (nested / "sub").mkdir()
+        (nested / "sub" / "f").write_text("x")
+        self.age(nested, 60)
+        os.utime(nested / "sub" / "f")  # touched now, two levels down
+        self.assertEqual(self.store.prune(30), 0)
+        self.assertTrue(path.exists() and nested.exists())
+
+    def test_keeps_symlinks_files_odd_names_and_the_keep_set(self):
+        base = self.store.root / sessions.SESSIONS
+        outside = self.folder("outside")
+        (outside / "precious").write_text("x")
+        self.age(outside, 90)
+        link = base / "link-1"
+        base.mkdir(parents=True, exist_ok=True)
+        os.symlink(outside, link)
+        stray = base / "stray-file"
+        stray.write_text("x")
+        odd = base / ".hidden"
+        odd.mkdir()
+        for p in (link, stray, odd):
+            os.utime(p, (time.time() - 90 * self.DAY,) * 2, follow_symlinks=False)
+        mine = self.session_dir("me-1", 90)
+        self.assertEqual(self.store.prune(30, keep={"me-1"}), 0)
+        self.assertTrue(link.is_symlink() and (outside / "precious").exists())
+        self.assertTrue(stray.exists() and odd.exists() and mine.exists())
+
+    def test_zero_turns_it_off_and_a_missing_folder_is_fine(self):
+        self.assertEqual(config.Config().session_prune_days, 30)
+        path = self.session_dir("old-1", 400)
+        self.assertEqual(self.store.prune(0), 0)
+        self.assertTrue(path.exists())
+        self.assertEqual(sessions.SessionStore(self.dir / "nowhere").prune(30), 0)
+
+    def test_resume_prunes_says_how_many_and_keeps_the_starting_session(self):
+        repo = self.repo("proj")
+        for name in ("old-1", "old-2"):
+            self.session_dir(name, 31)
+        mine = self.session_dir("me-1", 31)  # resumed after a month: its own folder stays
+        out = resume.run({"session_id": "me-1", "cwd": str(repo), "source": "resume"}, self.cfg)
+        self.assertEqual(
+            out["systemMessage"],
+            "[context-handoff] deleted 2 session folders idle more than 30 days "
+            "(setting session_prune_days; 0 keeps all)",
+        )
+        self.assertTrue(mine.exists())
+        self.assertFalse(self.store.dir("old-1").exists())
+        self.session_dir("old-3", 31)
+        out = resume.run({"session_id": "me-1", "cwd": str(repo), "source": "startup"}, self.cfg)
+        self.assertIn("deleted 1 session folder idle", out["systemMessage"])
+        self.assertIsNone(resume.run({"session_id": "me-1", "cwd": str(repo), "source": "startup"}, self.cfg))
+        self.cfg.session_prune_days = 0
+        self.session_dir("old-4", 31)
+        self.assertIsNone(resume.run({"session_id": "me-1", "cwd": str(repo), "source": "startup"}, self.cfg))
+        self.assertTrue(self.store.dir("old-4").exists())
+
+    def test_the_line_joins_the_pointer_line(self):
+        repo = self.repo("proj")
+        self.store.open("prev-1", str(repo))
+        note = self.store.path("prev-1", "note.md")
+        note.write_text("# note\n")
+        self.store.index_add("prev-1", self.store.meta("prev-1"), "note", note)
+        self.session_dir("old-1", 31)
+        out = resume.run({"session_id": "me-1", "cwd": str(repo), "source": "resume"}, self.cfg)
+        self.assertIn("Unfinished session for", out["systemMessage"])
+        self.assertTrue(out["systemMessage"].endswith(
+            "; deleted 1 session folder idle more than 30 days (setting session_prune_days; 0 keeps all)"))
+
+    def test_a_note_whose_folder_was_pruned_is_not_pointed_to(self):
+        repo = self.repo("proj")
+        self.store.open("prev-1", str(repo))
+        note = self.store.path("prev-1", "note.md")
+        note.write_text("# note\n")
+        self.store.index_add("prev-1", self.store.meta("prev-1"), "note", note)
+        self.assertIsNotNone(self.store.unfinished(str(repo)))
+        self.age(self.store.dir("prev-1"), 31)
+        self.assertEqual(self.store.prune(30), 1)
+        self.assertIsNone(self.store.unfinished(str(repo)))
+        self.assertIsNone(resume.run({"session_id": "me-1", "cwd": str(repo), "source": "resume"}, self.cfg))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,9 @@ fall back to the newest unused handoff note for this working directory in
 (`<project>-YYYYMMDD-HHMM.md`) are loaded only when the folder name is
 unambiguous, and notes older than `prune_days` are deleted on that path.
 
+On every start, session folders in which nothing changed for `session_prune_days`
+days are deleted (never the starting session's own), and the line says how many.
+
 Every note is passed on as data: inside a fence, after a fixed preamble that
 says what it is and what it cannot do.
 """
@@ -121,6 +124,30 @@ def _text(value) -> str:
 
 def run(event: dict, cfg: Config, adapter: Adapter | None = None) -> dict | None:
     adapter = adapter or adapters.get()
+    pruned = _prune_sessions(cfg, _text(event.get("session_id")))
+    reply = _start(event, cfg, adapter)
+    if not pruned:
+        return reply
+    line = (
+        f"deleted {pruned} session folder{'s' if pruned != 1 else ''} idle more than "
+        f"{cfg.session_prune_days} days (setting session_prune_days; 0 keeps all)"
+    )
+    if reply is None:
+        return adapter.notice(EVENT, "[context-handoff] " + line)
+    shown = reply.get("systemMessage", "")
+    reply["systemMessage"] = f"{shown}; {line}" if shown else "[context-handoff] " + line
+    return reply
+
+
+def _prune_sessions(cfg: Config, session: str) -> int:
+    """Delete idle session folders, keeping `session`'s; 0 on any error, a hook must not fail on it."""
+    try:
+        return SessionStore.from_config(cfg).prune(cfg.session_prune_days, keep={session} if session else ())
+    except Exception:  # noqa: BLE001 - pruning is housekeeping; the session starts without it
+        return 0
+
+
+def _start(event: dict, cfg: Config, adapter: Adapter) -> dict | None:
     cwd, session, source = _text(event.get("cwd")), _text(event.get("session_id")), event.get("source")
     if session:
         SessionStore.from_config(cfg).open(session, cwd, _text(event.get("transcript_path")))

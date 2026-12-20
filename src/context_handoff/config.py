@@ -5,7 +5,7 @@ Config file example (all keys optional):
     {
       "warn_k": 150, "notify_k": 250,
       "warn_turn_usd": 0.50, "warn_session_usd": 20,
-      "block_k": 0, "cold_block": false, "prune_days": 30,
+      "block_k": 0, "cold_block": false, "prune_days": 30, "session_prune_days": 30,
       "recall_fresh": false, "inject_messages": 5,
       "digest_url": "http://127.0.0.1:11500/v1/chat/completions",
       "prices": {"claude-opus-5-5": [4.0, 20.0, 0.20]}
@@ -50,6 +50,7 @@ class Config:
     statusline_command: str = ""  # an existing statusLine command whose line is shown before ours
     max_age_min: int = 4320  # notes older than this are not resumed
     prune_days: int = 30  # notes older than this are deleted; 0 keeps them all
+    session_prune_days: int = 30  # session folders idle longer than this are deleted; 0 keeps them all
     log_max_kb: int = 1024  # meter.jsonl is rotated past this size; 0 never rotates
     # A fresh session (SessionStart "startup") gets the open items of recent sessions in its git root.
     recall_fresh: bool = True  # false turns the recall off

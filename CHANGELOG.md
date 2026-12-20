@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-20
+
+- **Old session folders are now deleted** (new setting `session_prune_days`, default 30; 0 keeps them all).
+  On every SessionStart, a folder in `sessions/` in which nothing changed for that many days is deleted with
+  its prompt log and note. The starting session's own folder never is, and neither are symlinks, files or
+  names that are not session folder names. The start line says how many were deleted. Before, these
+  folders were kept forever and grew with every session.
+- `index.jsonl` stays append-only. The unfinished-session pointer skips a note whose file is gone.
+
 ## 0.4.0 — 2026-12-16
 
 - **A shorter resume note.** The note put back after a compaction or `/clear` judges what is still in play

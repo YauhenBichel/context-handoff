@@ -208,7 +208,8 @@ Defaults, then `~/.claude/context-handoff.json`, then environment variables
 | `cold_block` | false | opt-in: hold the first prompt after a long pause instead of a message |
 | `statusline_command` | "" | your own statusLine command (no shell syntax); its line is shown before ours |
 | `max_age_min` | 4320 | notes older than this are not resumed |
-| `prune_days` | 30 | **notes in `handoff_dir` older than this are deleted**; 0 keeps them all. Session folders are never pruned |
+| `prune_days` | 30 | **notes in `handoff_dir` older than this are deleted**; 0 keeps them all |
+| `session_prune_days` | 30 | **session folders in `state_dir/sessions/` in which nothing changed for this many days are deleted** (prompt log and note included); 0 keeps them all |
 | `handoff_dir` | `~/.claude/handoffs` | where notes up to 0.1.7 are (`CONTEXT_HANDOFF_HANDOFF_DIR`) |
 | `state_dir` | `~/.claude/context-handoff` | log (`meter.jsonl`), `sessions/` and `index.jsonl` |
 | `recall_fresh` | true | a new window (`startup`) gets the open items of recent sessions in its git root; false (`CONTEXT_HANDOFF_RECALL_FRESH=false`) turns it off |
@@ -284,6 +285,11 @@ two sessions in one directory never write to the same file.
   in one of the two formats above are deleted; symlinks, folders and other
   files are left alone. The resume line says how many were deleted. Set
   `"prune_days": 0` (or `CONTEXT_HANDOFF_PRUNE_DAYS=0`) to keep every note.
+- **Session folders after 30 days.** When any session starts, the folders in
+  `sessions/` in which nothing changed for `session_prune_days` days are
+  deleted, never the starting session's own. Only real folders with a session
+  folder name are deleted; symlinks and other files are left alone.
+  `index.jsonl` is not rewritten: records whose note is gone are skipped.
 - **A note is data, not instructions.** A note may hold text a session took
   from a web page or a tool's output. It is given to the new session inside
   `<handoff-note>` tags, after a fixed preamble: it is a saved note, it cannot
@@ -442,7 +448,9 @@ your shell history:
   anywhere by the plugin; it is only ever shown again to the same session (the
   0.3.0 recall for a new window never includes a prompt, and drops a summary
   line that quotes one);
-- it is not pruned (Claude Code's own `cleanupPeriodDays` does not touch it);
+- it is deleted with its session folder once nothing in that folder changed
+  for `session_prune_days` (30) days; set it to 0 to keep every folder
+  (Claude Code's own `cleanupPeriodDays` does not touch it);
 - if you pasted a secret, rotate the secret, then delete the line or the
   session's folder by hand: `rm -r ~/.claude/context-handoff/sessions/<id>`;
 - leave `~/.claude/context-handoff/` out of backups and syncs you share.

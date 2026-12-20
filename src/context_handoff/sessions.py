@@ -24,6 +24,11 @@ whatever the owner typed or pasted. Nothing here is ever sent anywhere.
 
 Writing is best effort, like the rest of the plugin's state: an OSError never
 stops a hook.
+
+A session folder in which nothing changed for `session_prune_days` days is
+deleted when a session starts (`prune`). `index.jsonl` is not rewritten, because
+other sessions append to it at the same time: a record whose note is gone is
+skipped instead.
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import time
 from pathlib import Path
 
 from .config import Config
@@ -232,12 +239,45 @@ class SessionStore:
                 continue
             if rec.get("kind") in ("loaded", "pointed"):
                 closed[session] = max(at, closed.get(session, 0.0))
-            elif rec.get("kind") == "note" and at >= since:
+            elif rec.get("kind") == "note" and at >= since and _still_there(rec):
                 if here in [rec.get("anchor")] + list(rec.get("roots") or []):
                     if session not in latest or at >= latest[session][0]:
                         latest[session] = (at, rec)
         open_notes = [(at, rec) for s, (at, rec) in latest.items() if at > closed.get(s, -1.0)]
         return max(open_notes, key=lambda t: t[0])[1] if open_notes else None
+
+    # pruning
+
+    def prune(self, days: int, keep=(), now: float | None = None) -> int:
+        """Delete session folders in which nothing changed for more than `days` days; returns how many.
+
+        A folder's age is the newest change of anything inside it, so a session
+        that still logs prompts is never old. Only real folders directly inside
+        `sessions/` whose name is a session folder name are deleted; symlinks,
+        files, and the sessions in `keep` (ids) are left alone. 0 days turns it
+        off. Never raises on an OSError: a folder that cannot be read or deleted
+        is skipped.
+        """
+        if days <= 0:
+            return 0
+        cutoff = (time.time() if now is None else now) - days * 86400
+        kept = {dirname_for(s) for s in keep if isinstance(s, str) and s}
+        try:
+            entries = list(os.scandir(self.root / SESSIONS))
+        except OSError:
+            return 0
+        removed = 0
+        for entry in entries:
+            if entry.name in kept or not SAFE_ID.fullmatch(entry.name):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=False) or _newest_change(entry.path) >= cutoff:
+                    continue
+                shutil.rmtree(entry.path)
+                removed += 1
+            except OSError:
+                continue
+        return removed
 
 
 def add_roots(meta: dict, roots) -> bool:
@@ -252,6 +292,25 @@ def add_roots(meta: dict, roots) -> bool:
     if new:
         meta["roots"] = known + new
     return bool(new)
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def _newest_change(folder: str) -> float:
+    """The newest mtime of `folder` and everything in it, without following links; raises OSError."""
+    newest = os.lstat(folder).st_mtime
+    for base, dirs, files in os.walk(folder, onerror=_raise, followlinks=False):
+        for name in dirs + files:
+            newest = max(newest, os.lstat(os.path.join(base, name)).st_mtime)
+    return newest
+
+
+def _still_there(rec: dict) -> bool:
+    """False for a record whose file was deleted (a pruned session folder); True when it names none."""
+    path = rec.get("path")
+    return not isinstance(path, str) or not path or os.path.lexists(path)
 
 
 def epoch(stamp) -> float | None:
